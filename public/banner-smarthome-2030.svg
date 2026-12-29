@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 700" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1600" y2="700" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#030712"/>
+      <stop offset="50%" stop-color="#0a1638"/>
+      <stop offset="100%" stop-color="#040b1d"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="72%" cy="45%" r="48%">
+      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.48"/>
+      <stop offset="55%" stop-color="#1d4ed8" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#030712" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowAmber" cx="88%" cy="18%" r="36%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#030712" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ledStrip" x1="820" y1="90" x2="1540" y2="90" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0"/>
+      <stop offset="30%" stop-color="#38bdf8" stop-opacity="0.95"/>
+      <stop offset="70%" stop-color="#fde68a" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glassCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <filter id="blurGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+  </defs>
+
+  <!-- Base Architectural Dark Space -->
+  <rect width="1600" height="700" fill="url(#bg)"/>
+  <rect width="1600" height="700" fill="url(#glowBlue)"/>
+  <rect width="1600" height="700" fill="url(#glowAmber)"/>
+
+  <!-- Subtle 2030 Architectural Perspective Grid -->
+  <g stroke="#60a5fa" stroke-opacity="0.08" stroke-width="1">
+    <line x1="0" y1="540" x2="1600" y2="540"/>
+    <line x1="0" y1="610" x2="1600" y2="610"/>
+    <line x1="860" y1="0" x2="860" y2="700"/>
+    <line x1="1120" y1="0" x2="1120" y2="700"/>
+    <line x1="1380" y1="0" x2="1380" y2="700"/>
+    <line x1="650" y1="700" x2="1080" y2="280"/>
+    <line x1="1020" y1="700" x2="1280" y2="280"/>
+    <line x1="1390" y1="700" x2="1480" y2="280"/>
+  </g>
+
+  <!-- Recessed Ceiling Ambient Linear LED Strip -->
+  <rect x="840" y="88" width="680" height="5" rx="2.5" fill="url(#ledStrip)" filter="url(#blurGlow)"/>
+  <rect x="860" y="89" width="640" height="3" rx="1.5" fill="url(#ledStrip)"/>
+
+  <!-- Minimalist Architectural Wall Feature -->
+  <rect x="920" y="135" width="560" height="420" rx="28" fill="url(#glassCard)" stroke="#93c5fd" stroke-opacity="0.18" stroke-width="1.5"/>
+
+  <!-- Sleek Obsidian 3-Gang Smart Touch Wall Switch -->
+  <g transform="translate(1000, 210)">
+    <rect width="170" height="270" rx="24" fill="#090f1f" stroke="#3b82f6" stroke-opacity="0.55" stroke-width="2"/>
+    <rect x="12" y="12" width="146" height="246" rx="16" fill="#0f172a" stroke="#ffffff" stroke-opacity="0.08"/>
+    <!-- 3 glowing capacitive LED touch rings -->
+    <circle cx="85" cy="70" r="22" stroke="#38bdf8" stroke-width="2.5" fill="#0284c7" fill-opacity="0.15"/>
+    <circle cx="85" cy="70" r="6" fill="#7dd3fc"/>
+    <circle cx="85" cy="135" r="22" stroke="#3b82f6" stroke-width="2.5" fill="#2563eb" fill-opacity="0.18"/>
+    <circle cx="85" cy="135" r="6" fill="#93c5fd"/>
+    <circle cx="85" cy="200" r="22" stroke="#f59e0b" stroke-width="2.5" fill="#f59e0b" fill-opacity="0.14"/>
+    <circle cx="85" cy="200" r="6" fill="#fcd34d"/>
+  </g>
+
+  <!-- Floating 2030 Edge-to-Edge Zero-Bezel Titanium Smart Display -->
+  <g transform="translate(1220, 175)">
+    <rect width="210" height="340" rx="34" fill="#020617" stroke="#60a5fa" stroke-opacity="0.65" stroke-width="2.5"/>
+    <rect x="8" y="8" width="194" height="324" rx="28" fill="#0b1224"/>
+    <!-- Dynamic micro status bar -->
+    <rect x="78" y="18" width="54" height="7" rx="3.5" fill="#1e293b"/>
+    <!-- Glowing ambient power ring -->
+    <circle cx="105" cy="115" r="46" stroke="#2563eb" stroke-width="5" stroke-opacity="0.3"/>
+    <path d="M105 69 A46 46 0 1 1 65 138" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="105" cy="115" r="14" fill="#2563eb" fill-opacity="0.35" stroke="#60a5fa" stroke-width="2"/>
+    <!-- 4 sleek modular widget tiles -->
+    <rect x="22" y="185" width="76" height="54" rx="14" fill="#1d4ed8" fill-opacity="0.35" stroke="#60a5fa" stroke-opacity="0.4"/>
+    <rect x="112" y="185" width="76" height="54" rx="14" fill="#1e293b" stroke="#ffffff" stroke-opacity="0.12"/>
+    <rect x="22" y="252" width="76" height="54" rx="14" fill="#1e293b" stroke="#ffffff" stroke-opacity="0.12"/>
+    <rect x="112" y="252" width="76" height="54" rx="14" fill="#047857" fill-opacity="0.32" stroke="#34d399" stroke-opacity="0.45"/>
+  </g>
+</svg>
