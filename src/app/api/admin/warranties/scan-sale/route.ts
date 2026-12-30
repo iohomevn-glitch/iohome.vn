@@ -77,6 +77,16 @@ export async function POST(request: Request) {
       decodedSerial = decoded.data.serial;
       serialSku = decoded.data.serialSku;
       uidCanonical = decoded.data.uidFormatted;
+    } else {
+      // Nếu Admin cho phép mã chưa Mask12 và mã quét là Serial gốc 18 hoặc 21 ký tự -> vẫn trích SKU để tự khớp Danh mục SKU Tem
+      const upperRaw = rawUid.toUpperCase().replace(/\s+/g, "");
+      if (/^\d{12}\d{2}[A-Z]\d{3}$/.test(upperRaw)) {
+        decodedSerial = upperRaw;
+        serialSku = upperRaw.slice(0, 12);
+      } else if (/^\d{12}[A-Z]\d{2}\d{2}[A-Z]\d{3}$/.test(upperRaw)) {
+        decodedSerial = upperRaw;
+        serialSku = upperRaw.slice(0, 15);
+      }
     }
 
     const existing = await findWarrantyByUidFlexible(uidCanonical);

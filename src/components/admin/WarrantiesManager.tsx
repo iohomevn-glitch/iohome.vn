@@ -435,6 +435,12 @@ export function WarrantiesManager({
           uid: targetUid,
           mode: "pending_7d",
           note: noteValue,
+          allow_legacy: isAdmin && allowLegacy,
+          ...(isAdmin && allowLegacy && productId ? { product_id: productId } : {}),
+          ...(isAdmin && allowLegacy && customProductName.trim()
+            ? { product_name: customProductName.trim() }
+            : {}),
+          ...(isAdmin && allowLegacy ? { brand, warranty_months: warrantyMonths } : {}),
         }),
       });
       const data = await res.json();
@@ -951,6 +957,30 @@ export function WarrantiesManager({
                     </div>
                   </div>
                 </div>
+
+                {isAdmin && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10 text-xs">
+                    <label className="inline-flex items-center gap-2 text-amber-200 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowLegacy}
+                        onChange={(e) => setAllowLegacy(e.target.checked)}
+                        className="rounded border-amber-400"
+                      />
+                      Cho phép bắn mã chưa tạo Mask12 (Serial gốc 18/21 ký tự / mã cũ)
+                    </label>
+                    {allowLegacy && (
+                      <span className="text-[11px] text-slate-300">
+                        SP áp dụng:{" "}
+                        <b className="text-white">
+                          {customProductName.trim() ||
+                            "Tự khớp theo Danh mục SKU Tem (hoặc chọn SP bên dưới)"}
+                        </b>{" "}
+                        ({warrantyMonths}T)
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {fastLogs.length > 0 && (
                   <div className="bg-black/30 rounded-xl p-2.5 max-h-36 overflow-y-auto space-y-1 text-xs">
