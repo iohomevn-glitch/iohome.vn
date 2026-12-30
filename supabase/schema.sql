@@ -811,6 +811,9 @@ TO service_role;
 
 GRANT SELECT, INSERT, UPDATE ON
   public.orders,
-  public.order_items,
   public.receipts
+TO service_role;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  public.order_items
 TO service_role;
