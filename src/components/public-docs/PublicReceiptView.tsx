@@ -324,7 +324,9 @@ export function PublicReceiptView({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Chủ TK:</span>
-                  <b className="text-right">{settings.bank_owner}</b>
+                  <b className="text-right uppercase">
+                  {settings.bank_owner.toUpperCase()}
+                </b>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-slate-500">Nội dung:</span>

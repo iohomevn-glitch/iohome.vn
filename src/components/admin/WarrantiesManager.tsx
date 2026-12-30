@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   Clock,
   Database,
+  Download,
+  FileSpreadsheet,
   KeyRound,
   Mail,
   Plus,
@@ -12,6 +14,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Upload,
   X,
 } from "lucide-react";
 import type {
@@ -92,6 +95,26 @@ export function WarrantiesManager({
     serial: string;
     matched: boolean;
   } | null>(null);
+  const lastResolvedRawRef = useRef<string>("");
+
+  // Modal Mass Upload UID xuất bán hàng loạt (Khách sỉ / Dự án)
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchMode, setBatchMode] = useState<"pending_7d" | "activate_now">(
+    "pending_7d"
+  );
+  const [batchText, setBatchText] = useState("");
+  const [batchCustomer, setBatchCustomer] = useState("");
+  const [batchPhone, setBatchPhone] = useState("");
+  const [batchAddress, setBatchAddress] = useState("");
+  const [batchNote, setBatchNote] = useState("");
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchResult, setBatchResult] = useState<{
+    ok: boolean;
+    text: string;
+    errors?: string[];
+    unmatchedSkus?: string[];
+  } | null>(null);
+  const batchFileRef = useRef<HTMLInputElement>(null);
 
   // Modal Đổi mới 1-1 Swap UID (Chỉ Admin)
   const [swapTarget, setSwapTarget] = useState<DeviceWarranty | null>(null);
@@ -128,49 +151,230 @@ export function WarrantiesManager({
     [list]
   );
 
-  async function resolveUidAutofill(rawCode: string) {
-    const clean = rawCode.trim();
-    if (!clean) return;
-    setResolving(true);
-    setResolvedHint(null);
-    setFeedback(null);
+  const resolveUidAutofill = useCallback(
+    async (rawCode: string) => {
+      const clean = rawCode.trim();
+      const lettersOnly = clean.toUpperCase().replace(/[-\s]/g, "");
+      if (!clean) return;
+      lastResolvedRawRef.current = lettersOnly;
+      setResolving(true);
+      setResolvedHint(null);
+      setFeedback(null);
+      try {
+        const res = await fetch("/api/admin/warranties/resolve-uid", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uid: clean }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setFeedback({
+            ok: false,
+            text: data.error || "Không giải mã được UID.",
+          });
+          return;
+        }
+        setUid(data.decoded.uidFormatted);
+        if (data.catalog) {
+          setCustomProductName(data.catalog.product_name);
+          setWarrantyMonths(data.catalog.warranty_months);
+          setBrand(data.catalog.brand || "iohome");
+          setProductId(data.catalog.product_id || "");
+          setProductDescription(data.catalog.description || "");
+          setProductImageUrl(data.catalog.image_url || "");
+          setSaveToCatalog(false);
+          setResolvedHint({
+            serialSku: data.decoded.serialSku,
+            serial: data.decoded.serial,
+            matched: true,
+          });
+        } else {
+          setProductDescription("");
+          setProductImageUrl("");
+          setSaveToCatalog(isAdmin);
+          setResolvedHint({
+            serialSku: data.decoded.serialSku,
+            serial: data.decoded.serial,
+            matched: false,
+          });
+        }
+      } finally {
+        setResolving(false);
+      }
+    },
+    [isAdmin]
+  );
+
+  // Tự động giải mã & tự điền ngay khi gõ tay / dán / bắn máy quét USB đủ 12 chữ cái A-Z
+  useEffect(() => {
+    if (allowLegacy) return;
+    const lettersOnly = uid.trim().toUpperCase().replace(/[-\s]/g, "");
+    if (!/^[A-Z]{12}$/.test(lettersOnly)) return;
+    if (lettersOnly === lastResolvedRawRef.current) return;
+
+    const timer = setTimeout(() => {
+      resolveUidAutofill(uid);
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [uid, allowLegacy, resolveUidAutofill]);
+
+  const parsedBatchUids = useMemo(() => {
+    return batchText
+      .split(/[\r\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }, [batchText]);
+
+  async function handleDownloadBatchTemplate() {
+    const XLSX = await import("xlsx");
+    const sampleRows = [
+      {
+        uid: "XWAZ-UXCB-KSTP",
+        customer_name: "Công ty TNHH Dự Án ABC",
+        phone: "0909123456",
+        address: "Quận 7, TP. HCM",
+        note: "Lô 50 camera dự án giai đoạn 1",
+        warranty_months: "",
+      },
+      {
+        uid: "KMQW-XTRZ-BNHP",
+        customer_name: "",
+        phone: "",
+        address: "",
+        note: "",
+        warranty_months: "",
+      },
+    ];
+    const ws = XLSX.utils.json_to_sheet(sampleRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Mass_UID_Xuat_Ban");
+    XLSX.writeFile(wb, "mau-mass-upload-uid-xuat-ban.xlsx");
+  }
+
+  async function submitBatchItems(
+    itemsPayload: {
+      uid: string;
+      customer_name?: string;
+      phone?: string;
+      address?: string;
+      note?: string;
+      warranty_months?: number | string;
+    }[]
+  ) {
+    setBatchBusy(true);
+    setBatchResult(null);
     try {
-      const res = await fetch("/api/admin/warranties/resolve-uid", {
+      const res = await fetch("/api/admin/warranties/batch-scan-sale", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uid: clean }),
+        body: JSON.stringify({
+          mode: batchMode,
+          customer_name: batchCustomer,
+          phone: batchPhone,
+          address: batchAddress,
+          note: batchNote,
+          items: itemsPayload,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setFeedback({ ok: false, text: data.error || "Không giải mã được UID." });
+        setBatchResult({
+          ok: false,
+          text: data.error || "Xuất bán hàng loạt thất bại.",
+          errors: Array.isArray(data.errors) ? data.errors.slice(0, 12) : undefined,
+        });
         return;
       }
-      setUid(data.decoded.uidFormatted);
-      if (data.catalog) {
-        setCustomProductName(data.catalog.product_name);
-        setWarrantyMonths(data.catalog.warranty_months);
-        setBrand(data.catalog.brand || "iohome");
-        setProductId(data.catalog.product_id || "");
-        setProductDescription(data.catalog.description || "");
-        setProductImageUrl(data.catalog.image_url || "");
-        setSaveToCatalog(false);
-        setResolvedHint({
-          serialSku: data.decoded.serialSku,
-          serial: data.decoded.serial,
-          matched: true,
-        });
-      } else {
-        setProductDescription("");
-        setProductImageUrl("");
-        setSaveToCatalog(isAdmin);
-        setResolvedHint({
-          serialSku: data.decoded.serialSku,
-          serial: data.decoded.serial,
-          matched: false,
-        });
+
+      if (Array.isArray(data.warranties) && data.warranties.length > 0) {
+        setList((prev) => [
+          ...(data.warranties as DeviceWarranty[]),
+          ...prev,
+        ]);
       }
+      setBatchText("");
+      setBatchResult({
+        ok: true,
+        text: data.message,
+        errors:
+          Array.isArray(data.errors) && data.errors.length > 0
+            ? data.errors.slice(0, 10)
+            : undefined,
+        unmatchedSkus:
+          Array.isArray(data.unmatchedSkus) && data.unmatchedSkus.length > 0
+            ? data.unmatchedSkus
+            : undefined,
+      });
+    } catch (err) {
+      setBatchResult({
+        ok: false,
+        text:
+          err instanceof Error ? err.message : "Lỗi xử lý xuất bán hàng loạt.",
+      });
     } finally {
-      setResolving(false);
+      setBatchBusy(false);
+    }
+  }
+
+  async function handleBatchExcelFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBatchBusy(true);
+    setBatchResult(null);
+    try {
+      const XLSX = await import("xlsx");
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: "array" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+        defval: "",
+      });
+      if (rows.length === 0) {
+        throw new Error("File Excel/CSV không có dòng dữ liệu nào.");
+      }
+
+      const itemsPayload = rows
+        .map((r) => {
+          const pick = (...keys: string[]) => {
+            for (const k of keys) {
+              if (r[k] !== undefined && String(r[k]).trim() !== "") {
+                return String(r[k]).trim();
+              }
+              const foundKey = Object.keys(r).find(
+                (rk) => rk.trim().toLowerCase() === k.toLowerCase()
+              );
+              if (foundKey && String(r[foundKey]).trim() !== "") {
+                return String(r[foundKey]).trim();
+              }
+            }
+            return "";
+          };
+          return {
+            uid: pick("uid", "ma_uid", "code", "serial_uid"),
+            customer_name: pick("customer_name", "khach_hang", "ten_khach"),
+            phone: pick("phone", "sdt", "so_dien_thoai"),
+            address: pick("address", "dia_chi"),
+            note: pick("note", "ghi_chu"),
+            warranty_months: pick("warranty_months", "thang_bh", "bh"),
+          };
+        })
+        .filter((x) => x.uid);
+
+      if (itemsPayload.length === 0) {
+        throw new Error(
+          "Không tìm thấy cột 'uid' hợp lệ trong file Excel/CSV."
+        );
+      }
+
+      await submitBatchItems(itemsPayload);
+    } catch (err) {
+      setBatchResult({
+        ok: false,
+        text: err instanceof Error ? err.message : "Lỗi đọc file Excel/CSV.",
+      });
+      setBatchBusy(false);
+    } finally {
+      if (batchFileRef.current) batchFileRef.current.value = "";
     }
   }
 
@@ -204,6 +408,7 @@ export function WarrantiesManager({
 
       setList((prev) => [data.warranty as DeviceWarranty, ...prev]);
       setUid("");
+      lastResolvedRawRef.current = "";
       setNote("");
       setResolvedHint(null);
       setFeedback({
@@ -483,14 +688,27 @@ export function WarrantiesManager({
                 <Plus className="w-4 h-4 text-brand-600" />
                 Quét mã UID sản phẩm bán ra
               </h2>
-              <QrUidScanner
-                compact
-                buttonLabel="Quét tem UID bằng camera"
-                onScan={(code) => {
-                  setUid(code);
-                  resolveUidAutofill(code);
-                }}
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBatchOpen(true);
+                    setBatchResult(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Mass Upload UID (Sỉ / Dự án)
+                </button>
+                <QrUidScanner
+                  compact
+                  buttonLabel="Quét tem UID bằng camera"
+                  onScan={(code) => {
+                    setUid(code);
+                    resolveUidAutofill(code);
+                  }}
+                />
+              </div>
             </div>
 
             {/* Chọn chế độ */}
@@ -890,6 +1108,199 @@ export function WarrantiesManager({
             </div>
           </div>
         </>
+      )}
+
+      {/* Modal Mass Upload Xuất bán UID hàng loạt (Khách sỉ / Dự án) */}
+      {batchOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl w-full max-w-2xl p-5 space-y-4 shadow-2xl my-auto">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-extrabold text-slate-900 flex items-center gap-1.5 text-base">
+                  <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                  Mass Upload Xuất bán UID hàng loạt (Sỉ / Dự án)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Dán cả cột UID hoặc nhập từ file Excel/CSV (tối đa 500 mã/lượt).
+                  Hệ thống tự giải mã <code>Unmask12</code> và tự khớp Tên SP,
+                  Hãng, Mô tả & Ảnh từ Danh mục SKU Tem!
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBatchOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Chế độ xuất bán */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setBatchMode("pending_7d")}
+                className={`p-2.5 rounded-xl border text-left transition ${
+                  batchMode === "pending_7d"
+                    ? "bg-amber-50 border-amber-400 ring-1 ring-amber-300"
+                    : "bg-slate-50 border-slate-200"
+                }`}
+              >
+                <div className="text-xs font-extrabold text-slate-900">
+                  Xuất bán — Chờ khách OTP (tự kích hoạt 7 ngày)
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Phù hợp giao đại lý / dự án / khách sỉ
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBatchMode("activate_now")}
+                className={`p-2.5 rounded-xl border text-left transition ${
+                  batchMode === "activate_now"
+                    ? "bg-emerald-50 border-emerald-400 ring-1 ring-emerald-300"
+                    : "bg-slate-50 border-slate-200"
+                }`}
+              >
+                <div className="text-xs font-extrabold text-slate-900">
+                  Kích hoạt bảo hành ngay toàn bộ lô
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Bắt buộc có SĐT khách hàng chung hoặc trong file Excel
+                </div>
+              </button>
+            </div>
+
+            {/* Thông tin chung của lô hàng sỉ / dự án */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                value={batchCustomer}
+                onChange={(e) => setBatchCustomer(e.target.value)}
+                placeholder="Tên khách sỉ / Tên công trình dự án (áp chung)"
+                className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+              <input
+                type="tel"
+                value={batchPhone}
+                onChange={(e) => setBatchPhone(e.target.value)}
+                placeholder={
+                  batchMode === "activate_now"
+                    ? "SĐT khách hàng chung *"
+                    : "SĐT khách hàng / Đại lý (tùy chọn)"
+                }
+                className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+              <input
+                value={batchAddress}
+                onChange={(e) => setBatchAddress(e.target.value)}
+                placeholder="Địa chỉ công trình / đại lý (tùy chọn)"
+                className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+              <input
+                value={batchNote}
+                onChange={(e) => setBatchNote(e.target.value)}
+                placeholder="Ghi chú lô hàng (VD: PO #2026-01)"
+                className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+
+            {/* Cách 1: Dán trực tiếp dãy UID */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-slate-700">
+                  Cách 1: Dán danh sách mã UID (mỗi dòng 1 mã, hoặc bắn máy quét
+                  USB liên tục)
+                </label>
+                <span className="text-xs font-bold text-brand-700">
+                  {parsedBatchUids.length} mã UID
+                </span>
+              </div>
+              <textarea
+                rows={5}
+                value={batchText}
+                onChange={(e) => setBatchText(e.target.value)}
+                placeholder={
+                  "XWAZ-UXCB-KSTP\nKMQW-XTRZ-BNHP\n...\n(Có thể copy thẳng 1 cột từ Excel dán vào đây)"
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-mono uppercase outline-none focus:border-brand-500"
+              />
+            </div>
+
+            {/* Nút hành động: Submit từ ô dán HOẶC Upload Excel/CSV */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadBatchTemplate}
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Tải Excel mẫu
+                </button>
+                <input
+                  ref={batchFileRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  className="hidden"
+                  onChange={handleBatchExcelFile}
+                />
+                <button
+                  type="button"
+                  disabled={batchBusy}
+                  onClick={() => batchFileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Cách 2: Import file Excel/CSV
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={batchBusy || parsedBatchUids.length === 0}
+                onClick={() =>
+                  submitBatchItems(parsedBatchUids.map((u) => ({ uid: u })))
+                }
+                className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {batchBusy
+                  ? "Đang giải mã & lưu lô..."
+                  : `Xuất bán ${parsedBatchUids.length} mã UID`}
+              </button>
+            </div>
+
+            {batchResult && (
+              <div
+                className={`p-3.5 rounded-2xl text-xs border space-y-1.5 max-h-48 overflow-y-auto ${
+                  batchResult.ok
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : "bg-red-50 border-red-200 text-red-700"
+                }`}
+              >
+                <div className="font-bold">{batchResult.text}</div>
+                {batchResult.unmatchedSkus &&
+                  batchResult.unmatchedSkus.length > 0 && (
+                    <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                      Lưu ý: Các mã SKU tem sau chưa có trong Danh mục SKU Tem:{" "}
+                      <b className="font-mono">
+                        {batchResult.unmatchedSkus.join(", ")}
+                      </b>{" "}
+                      (bạn có thể bổ sung trong tab Danh mục SKU Tem để trang tra
+                      cứu tự hiển thị ảnh & mô tả).
+                    </div>
+                  )}
+                {batchResult.errors && batchResult.errors.length > 0 && (
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px] opacity-90">
+                    {batchResult.errors.map((err, i) => (
+                      <li key={i}>{err}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Modal Đổi mới 1-1 Swap UID (Chỉ Admin) */}

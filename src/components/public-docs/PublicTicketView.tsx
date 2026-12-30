@@ -318,7 +318,9 @@ export function PublicTicketView({
                     <div>
                       STK: <b className="font-mono">{settings.bank_account}</b>
                     </div>
-                    <div>Chủ TK: {settings.bank_owner}</div>
+                    <div className="uppercase">
+                Chủ TK: {settings.bank_owner.toUpperCase()}
+              </div>
                     <div>
                       Nội dung: <b className="font-mono">{ticket.ticket_code}</b>
                     </div>

@@ -207,8 +207,8 @@ export function CheckoutPageClient({
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500">Chủ tài khoản</span>
-                  <span className="font-bold text-slate-900">
-                    {confirmation.bank_info.bank_owner}
+                  <span className="font-bold text-slate-900 uppercase">
+                    {confirmation.bank_info.bank_owner.toUpperCase()}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">

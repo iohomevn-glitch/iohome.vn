@@ -42,7 +42,7 @@ export function SettingsManager({
           freeship_threshold: Number(form.freeship_threshold || 0),
           bank_bin: form.bank_bin.trim(),
           bank_account: form.bank_account.trim(),
-          bank_owner: form.bank_owner.trim(),
+          bank_owner: form.bank_owner.trim().toUpperCase(),
           telegram_bot_token: form.telegram_bot_token?.trim() || null,
           telegram_chat_id: form.telegram_chat_id?.trim() || null,
           shipping_carrier_default: form.shipping_carrier_default || "manual",
@@ -177,7 +177,7 @@ export function SettingsManager({
                 required
                 value={form.bank_owner}
                 onChange={(e) =>
-                  setForm({ ...form, bank_owner: e.target.value })
+                  setForm({ ...form, bank_owner: e.target.value.toUpperCase() })
                 }
                 className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm uppercase"
               />

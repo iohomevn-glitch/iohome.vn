@@ -405,7 +405,9 @@ export function ReceiptsManager({
               {getBankNameByBin(settings.bank_bin)} •{" "}
               <b className="font-mono">{settings.bank_account}</b>
               <br />
-              {settings.bank_owner}
+              <span className="font-semibold uppercase">
+                {settings.bank_owner.toUpperCase()}
+              </span>
             </div>
           </div>
         </div>
