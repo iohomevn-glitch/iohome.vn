@@ -87,6 +87,25 @@ interface LookupOrderItem {
   }[];
 }
 
+interface LookupPoOrderItem {
+  po_code: string;
+  customer_name: string;
+  phone: string;
+  address: string | null;
+  sold_at: string;
+  devices: {
+    id: string;
+    uid: string;
+    product_name: string;
+    brand: string;
+    warranty_months: number;
+    activated_at: string;
+    expires_at: string;
+    status: string;
+    remaining_label: string;
+  }[];
+}
+
 const ORDER_STATUS_LABEL: Record<string, { label: string; cls: string }> = {
   new: { label: "Mới đặt", cls: "bg-blue-100 text-blue-800" },
   confirmed: { label: "Đã xác nhận", cls: "bg-indigo-100 text-indigo-800" },
@@ -115,6 +134,7 @@ export function LookupPageClient({
   const [error, setError] = useState("");
   const [warranties, setWarranties] = useState<LookupWarrantyItem[]>([]);
   const [orders, setOrders] = useState<LookupOrderItem[]>([]);
+  const [poOrders, setPoOrders] = useState<LookupPoOrderItem[]>([]);
   const [zoomImg, setZoomImg] = useState<string | null>(null);
 
   // State tab Kích hoạt bảo hành điện tử (Email OTP)
@@ -192,6 +212,7 @@ export function LookupPageClient({
           setWarranties(data.warranties || []);
         } else {
           setOrders(data.orders || []);
+          setPoOrders(data.po_orders || []);
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Lỗi tra cứu.");
@@ -628,8 +649,8 @@ export function LookupPageClient({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
                 tab === "warranty"
-                  ? "Nhập mã UID (VD: IOH-2026-0001) hoặc SĐT..."
-                  : "Nhập mã đơn (VD: DH26...) hoặc SĐT đặt hàng..."
+                  ? "Nhập mã UID (VD: XWAZ-UXCB-KSTP), mã PO hoặc SĐT..."
+                  : "Nhập mã đơn (DH... / PO-...) hoặc SĐT đặt hàng..."
               }
               className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
             />
@@ -932,81 +953,159 @@ export function LookupPageClient({
           </div>
         )}
 
-        {/* Kết quả Tab Đơn hàng */}
+        {/* Kết quả Tab Đơn hàng (gồm Đơn đặt web & Đơn sỉ/Dự án theo mã PO) */}
         {searched && tab === "order" && !loading && (
           <div className="space-y-3 pt-2">
-            {orders.length === 0 ? (
+            {orders.length === 0 && poOrders.length === 0 ? (
               <div className="text-center py-8 text-sm text-slate-500 bg-slate-50 rounded-2xl">
                 Không tìm thấy đơn hàng nào với từ khóa <b>{query}</b>.
               </div>
             ) : (
-              orders.map((o) => {
-                const st = ORDER_STATUS_LABEL[o.status] || {
-                  label: o.status,
-                  cls: "bg-slate-100 text-slate-700",
-                };
-                return (
+              <>
+                {poOrders.map((po, idx) => (
                   <div
-                    key={o.id}
-                    className="rounded-2xl border border-slate-200 p-4 bg-white space-y-3"
+                    key={`${po.po_code}-${idx}`}
+                    className="rounded-2xl border border-brand-200 p-4 bg-white space-y-3 shadow-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono font-extrabold text-brand-700">
-                          {o.order_code}
+                          {po.po_code}
                         </span>
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${st.cls}`}
-                        >
-                          {st.label}
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                          Đơn xuất bán / Dự án ({po.devices.length} thiết bị)
                         </span>
                       </div>
                       <span className="text-xs text-slate-500">
-                        {formatDateTimeVN(o.created_at)}
+                        Ngày xuất: {formatDateVN(po.sold_at)}
                       </span>
                     </div>
 
                     <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
                       <span>
-                        Người nhận: <b>{o.customer_name}</b> ({o.phone})
+                        Khách hàng: <b>{po.customer_name}</b>
+                        {po.phone ? ` (${po.phone})` : ""}
                       </span>
-                      <span>
-                        Khu vực: {o.ward}, {o.district}, {o.province}
-                      </span>
-                      {o.tracking_code && (
-                        <span className="text-brand-700 font-bold">
-                          Vận đơn ({o.shipping_carrier || "Ship"}):{" "}
-                          {o.tracking_code}
-                        </span>
-                      )}
+                      {po.address && <span>Địa chỉ: {po.address}</span>}
                     </div>
 
-                    <div className="border-t border-slate-100 pt-2 space-y-1">
-                      {o.items.map((item) => (
+                    <div className="border-t border-slate-100 pt-2.5 space-y-1.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Danh sách thiết bị & Bảo hành UID ({po.devices.length})
+                      </div>
+                      {po.devices.map((d) => (
                         <div
-                          key={item.id}
-                          className="flex justify-between text-xs text-slate-700"
+                          key={d.id}
+                          className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 rounded-xl px-3 py-2"
                         >
-                          <span>
-                            {item.product_name}
-                            {item.variant_name ? ` (${item.variant_name})` : ""} ×
-                            {item.quantity}
-                          </span>
-                          <span className="font-semibold">
-                            {formatVnd(item.unit_price * item.quantity)}
-                          </span>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTab("warranty");
+                                setQuery(d.uid);
+                                runSearch("warranty", d.uid);
+                              }}
+                              className="font-mono font-extrabold text-brand-700 hover:underline"
+                            >
+                              {d.uid}
+                            </button>
+                            <span className="font-semibold text-slate-800">
+                              {d.product_name}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                d.status === "pending"
+                                  ? "bg-amber-100 text-amber-900"
+                                  : d.status === "active"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-slate-200 text-slate-700"
+                              }`}
+                            >
+                              {d.remaining_label}
+                            </span>
+                            <span className="text-slate-500">
+                              HH: {formatDateVN(d.expires_at)}
+                            </span>
+                          </div>
                         </div>
                       ))}
-                      <div className="flex justify-between text-sm font-extrabold text-slate-900 pt-1.5">
-                        <span>Tổng cộng</span>
-                        <span className="text-red-600">
-                          {formatVnd(o.total_amount)}
-                        </span>
-                      </div>
                     </div>
                   </div>
-                );
-              })
+                ))}
+
+                {orders.map((o) => {
+                  const st = ORDER_STATUS_LABEL[o.status] || {
+                    label: o.status,
+                    cls: "bg-slate-100 text-slate-700",
+                  };
+                  return (
+                    <div
+                      key={o.id}
+                      className="rounded-2xl border border-slate-200 p-4 bg-white space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-extrabold text-brand-700">
+                            {o.order_code}
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${st.cls}`}
+                          >
+                            {st.label}
+                          </span>
+                        </div>
+                        <span className="text-xs text-slate-500">
+                          {formatDateTimeVN(o.created_at)}
+                        </span>
+                      </div>
+
+                      <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+                        <span>
+                          Người nhận: <b>{o.customer_name}</b> ({o.phone})
+                        </span>
+                        <span>
+                          Khu vực: {o.ward}, {o.district}, {o.province}
+                        </span>
+                        {o.tracking_code && (
+                          <span className="text-brand-700 font-bold">
+                            Vận đơn ({o.shipping_carrier || "Ship"}):{" "}
+                            {o.tracking_code}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="border-t border-slate-100 pt-2 space-y-1">
+                        {o.items.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex justify-between text-xs text-slate-700"
+                          >
+                            <span>
+                              {item.product_name}
+                              {item.variant_name
+                                ? ` (${item.variant_name})`
+                                : ""}{" "}
+                              ×{item.quantity}
+                            </span>
+                            <span className="font-semibold">
+                              {formatVnd(item.unit_price * item.quantity)}
+                            </span>
+                          </div>
+                        ))}
+                        <div className="flex justify-between text-sm font-extrabold text-slate-900 pt-1.5">
+                          <span>Tổng cộng</span>
+                          <span className="text-red-600">
+                            {formatVnd(o.total_amount)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
             )}
           </div>
         )}

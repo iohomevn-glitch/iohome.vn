@@ -1298,7 +1298,7 @@ export function WarrantiesManager({
               <input
                 value={batchNote}
                 onChange={(e) => setBatchNote(e.target.value)}
-                placeholder="Ghi chú lô hàng (VD: PO #2026-01)"
+                placeholder="Mã PO / Mã đơn sỉ (VD: PO-20261225-002 — tra được ở /tra-cuu)"
                 className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
               />
             </div>
