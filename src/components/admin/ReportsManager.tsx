@@ -172,6 +172,34 @@ export function ReportsManager({
       .filter((r) => !r.order_id)
       .reduce((sum, r) => sum + Number(r.total_amount || 0), 0);
 
+    // Tính tổng tiền đã thực thu cho từng đơn hàng (tính trên toàn bộ phiếu thu paid gắn order_id)
+    const paidByOrderId = new Map<string, number>();
+    for (const r of receipts) {
+      if (r.order_id && r.status === "paid") {
+        paidByOrderId.set(
+          r.order_id,
+          (paidByOrderId.get(r.order_id) || 0) + Number(r.total_amount || 0)
+        );
+      }
+    }
+
+    const orderDebtList = validOrders
+      .map((o) => {
+        const total = Number(o.total_amount || 0);
+        const paid = paidByOrderId.get(o.id) || 0;
+        const debt = Math.max(0, total - paid);
+        return { order: o, total, paid, debt };
+      })
+      .filter((x) => x.debt > 0);
+
+    const orderPaidTotal = validOrders.reduce(
+      (sum, o) =>
+        sum +
+        Math.min(Number(o.total_amount || 0), paidByOrderId.get(o.id) || 0),
+      0
+    );
+    const totalOrderDebt = orderDebtList.reduce((sum, x) => sum + x.debt, 0);
+
     const netTotalRevenue = orderRevenue + standalonePaidReceipts;
     const unpaidReceivables = unpaidReceipts.reduce(
       (sum, r) => sum + Number(r.total_amount || 0),
@@ -254,6 +282,10 @@ export function ReportsManager({
       standalonePaidReceipts,
       netTotalRevenue,
       unpaidReceivables,
+      paidByOrderId,
+      orderPaidTotal,
+      totalOrderDebt,
+      orderDebtList,
       timeline,
     };
   }, [orders, receipts, range, period]);
@@ -304,27 +336,45 @@ export function ReportsManager({
           "Giá trị": report.paidCash,
         },
         {
-          "Chỉ tiêu": "Công nợ Phiếu thu chưa thanh toán",
+          "Chỉ tiêu": "Công nợ đơn hàng & PO còn phải thu",
+          "Giá trị": report.totalOrderDebt,
+        },
+        {
+          "Chỉ tiêu": "Đã thực thu từ đơn hàng & PO trong kỳ",
+          "Giá trị": report.orderPaidTotal,
+        },
+        {
+          "Chỉ tiêu": "Phiếu thu đang chờ chuyển khoản (unpaid)",
           "Giá trị": report.unpaidReceivables,
         },
       ];
       const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
       XLSX.utils.book_append_sheet(wb, wsSummary, "Tong_Hop");
 
-      // Sheet 2: Chi tiết đơn hàng
-      const orderRows = report.ordersInRange.map((o) => ({
-        "Mã đơn": o.order_code,
-        "Ngày tạo": formatDateTimeVN(o.created_at),
-        "Khách hàng": o.customer_name,
-        "SĐT": o.phone,
-        "Trạng thái": o.status,
-        "Thanh toán": o.payment_method,
-        "Tạm tính": Number(o.subtotal || 0),
-        "Giảm giá": Number(o.discount_amount || 0),
-        "Phí ship": Number(o.shipping_fee || 0),
-        "Tổng tiền": Number(o.total_amount || 0),
-        "Lý do Void": o.void_note || "",
-      }));
+      // Sheet 2: Chi tiết đơn hàng (kèm Đã thu & Còn nợ)
+      const orderRows = report.ordersInRange.map((o) => {
+        const total = Number(o.total_amount || 0);
+        const paid = report.paidByOrderId.get(o.id) || 0;
+        const debt =
+          o.status === "cancelled" || o.status === "void"
+            ? 0
+            : Math.max(0, total - paid);
+        return {
+          "Mã đơn": o.order_code,
+          "Ngày tạo": formatDateTimeVN(o.created_at),
+          "Khách hàng": o.customer_name,
+          "SĐT": o.phone,
+          "Trạng thái": o.status,
+          "Thanh toán": o.payment_method,
+          "Tạm tính": Number(o.subtotal || 0),
+          "Giảm giá": Number(o.discount_amount || 0),
+          "Phí ship": Number(o.shipping_fee || 0),
+          "Tổng tiền": total,
+          "Đã thu": paid,
+          "Còn nợ": debt,
+          "Lý do Void": o.void_note || "",
+        };
+      });
       const wsOrders = XLSX.utils.json_to_sheet(
         orderRows.length > 0
           ? orderRows
@@ -485,17 +535,61 @@ export function ReportsManager({
 
         <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-card space-y-1">
           <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>Công nợ chờ thu ({report.unpaidReceipts.length})</span>
+            <span>Công nợ đơn / PO ({report.orderDebtList.length})</span>
             <Banknote className="w-4 h-4 text-amber-600" />
           </div>
           <div className="text-xl sm:text-2xl font-black text-amber-700">
-            {formatVnd(report.unpaidReceivables)}
+            {formatVnd(report.totalOrderDebt)}
           </div>
-          <div className="text-[11px] text-slate-400">
-            Phiếu thu chưa xác nhận thanh toán
+          <div className="text-[11px] text-slate-500">
+            Đã thu đơn: <b>{formatVnd(report.orderPaidTotal)}</b>
           </div>
         </div>
       </div>
+
+      {/* Bảng đơn hàng / PO còn công nợ */}
+      {report.orderDebtList.length > 0 && (
+        <div className="bg-white rounded-2xl border border-amber-200 p-4 sm:p-5 shadow-card space-y-3">
+          <h2 className="font-extrabold text-amber-900">
+            Đơn hàng / PO còn công nợ trong kỳ ({report.orderDebtList.length})
+          </h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs text-slate-500 text-left">
+                  <th className="py-2 pr-3">Mã đơn / PO</th>
+                  <th className="py-2 px-3">Khách hàng</th>
+                  <th className="py-2 px-3 text-right">Tổng đơn</th>
+                  <th className="py-2 px-3 text-right">Đã thu</th>
+                  <th className="py-2 pl-3 text-right">Còn nợ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {report.orderDebtList.map(({ order, total, paid, debt }) => (
+                  <tr key={order.id} className="hover:bg-amber-50/40">
+                    <td className="py-2.5 pr-3 font-mono font-bold text-brand-700">
+                      {order.order_code}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-700">
+                      <b>{order.customer_name}</b>
+                      {order.phone ? ` (${order.phone})` : ""}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-700">
+                      {formatVnd(total)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-semibold text-emerald-700">
+                      {formatVnd(paid)}
+                    </td>
+                    <td className="py-2.5 pl-3 text-right font-extrabold text-red-600">
+                      {formatVnd(debt)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Bảng chi tiết theo Ngày / Tháng */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-card space-y-3">

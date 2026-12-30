@@ -5,6 +5,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { Order, Product } from "@/types/database";
 import {
   OrdersManager,
+  type OrderReceiptLite,
   type WarrantyPoBatch,
 } from "@/components/admin/OrdersManager";
 
@@ -17,7 +18,7 @@ export default async function AdminOrdersPage() {
   if (!admin) redirect("/admin/tickets");
 
   const supabase = createSupabaseAdminClient();
-  const [ordersRes, productsRes, warrantiesRes] = await Promise.all([
+  const [ordersRes, productsRes, warrantiesRes, receiptsRes] = await Promise.all([
     supabase
       .from("orders")
       .select("*, items:order_items(*)")
@@ -35,6 +36,15 @@ export default async function AdminOrdersPage() {
       )
       .neq("status", "void")
       .not("note", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(500),
+    supabase
+      .from("receipts")
+      .select(
+        "id, receipt_code, order_id, total_amount, payment_method, status, paid_at, note, public_token, created_at"
+      )
+      .not("order_id", "is", null)
+      .neq("status", "void")
       .order("created_at", { ascending: false })
       .limit(500),
   ]);
@@ -80,6 +90,7 @@ export default async function AdminOrdersPage() {
   return (
     <OrdersManager
       initialOrders={(ordersRes.data || []) as Order[]}
+      initialOrderReceipts={(receiptsRes.data || []) as OrderReceiptLite[]}
       warrantyPoBatches={Array.from(batchMap.values())}
       products={
         (productsRes.data || []) as Pick<

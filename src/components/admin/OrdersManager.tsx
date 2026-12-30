@@ -18,18 +18,13 @@ import {
   Truck,
   X,
 } from "lucide-react";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Order, OrderStatus, Product } from "@/types/database";
 import { QrUidScanner } from "@/components/shared/QrUidScanner";
 import {
   OrderLineRowsEditor,
   type DraftOrderLine,
 } from "@/components/admin/OrderLineRowsEditor";
-import {
-  formatDateTimeVN,
-  formatVnd,
-  generateBusinessCode,
-} from "@/lib/format";
+import { formatDateTimeVN, formatVnd } from "@/lib/format";
 
 const NON_DEVICE_LINE_RE =
   /thuế\s*gtgt|\bvat\b|phí lắp đặt|phí cấu hình|phí vận chuyển|phí ship|chiết khấu|giảm giá/i;
@@ -51,6 +46,19 @@ const ORDER_STATUSES: { value: OrderStatus; label: string; cls: string }[] = [
   { value: "void", label: "Soft-Void", cls: "bg-red-100 text-red-700" },
 ];
 
+export interface OrderReceiptLite {
+  id: string;
+  receipt_code: string;
+  order_id: string | null;
+  total_amount: number;
+  payment_method: "vietqr" | "cash";
+  status: "unpaid" | "cash_reported" | "paid" | "void";
+  paid_at: string | null;
+  note: string | null;
+  public_token: string;
+  created_at: string;
+}
+
 export interface WarrantyPoBatch {
   po_code: string;
   customer_name: string;
@@ -68,16 +76,22 @@ export interface WarrantyPoBatch {
 
 export function OrdersManager({
   initialOrders,
+  initialOrderReceipts = [],
   warrantyPoBatches = [],
   products = [],
-  adminId,
+  adminId: _adminId,
 }: {
   initialOrders: Order[];
+  initialOrderReceipts?: OrderReceiptLite[];
   warrantyPoBatches?: WarrantyPoBatch[];
   products?: Pick<Product, "id" | "sku" | "name" | "base_price" | "sale_price">[];
   adminId: string;
 }) {
+  void _adminId;
   const [orders, setOrders] = useState<Order[]>(initialOrders);
+  const [orderReceipts, setOrderReceipts] = useState<OrderReceiptLite[]>(
+    initialOrderReceipts
+  );
   const [poBatches, setPoBatches] =
     useState<WarrantyPoBatch[]>(warrantyPoBatches);
   const [statusFilter, setStatusFilter] = useState("all");
@@ -141,6 +155,17 @@ export function OrdersManager({
     { product_id: "", product_name: "", quantity: 1, unit_price: "" },
   ]);
   const [addItemsBusy, setAddItemsBusy] = useState(false);
+
+  // Modal Thu tiền / Đặt cọc / Phiếu thu từng đợt cho đơn hàng & PO
+  const [receiptTarget, setReceiptTarget] = useState<Order | null>(null);
+  const [recAmount, setRecAmount] = useState("");
+  const [recMethod, setRecMethod] = useState<"vietqr" | "cash">("vietqr");
+  const [recMarkPaidNow, setRecMarkPaidNow] = useState(false);
+  const [recNote, setRecNote] = useState("");
+  const [recBusy, setRecBusy] = useState(false);
+  const [recMsg, setRecMsg] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
 
   // Modal Chỉnh sửa đơn hàng / giá / số lượng / xóa dòng (Chỉ Admin)
   const [editTarget, setEditTarget] = useState<Order | null>(null);
@@ -466,41 +491,105 @@ export function OrdersManager({
     }
   }
 
-  async function handleCreateReceipt(o: Order) {
-    const supabase = createSupabaseBrowserClient();
-    const itemsJson = (o.items || []).map((i) => ({
-      name: `${i.product_name}${i.variant_name ? ` (${i.variant_name})` : ""}`,
-      qty: i.quantity,
-      unit_price: Number(i.unit_price),
-    }));
-    const { data, error } = await supabase
-      .from("receipts")
-      .insert({
-        receipt_code: generateBusinessCode("PT"),
-        order_id: o.id,
-        customer_name: o.customer_name,
-        phone: o.phone,
-        address: `${o.address_detail}, ${o.ward}, ${o.district}, ${o.province}`,
-        items_json:
-          itemsJson.length > 0
-            ? itemsJson
-            : [{ name: `Thanh toán đơn ${o.order_code}`, qty: 1, unit_price: Number(o.total_amount) }],
-        total_amount: Number(o.total_amount),
-        payment_method: o.payment_method === "vietqr" ? "vietqr" : "cash",
-        status: "unpaid",
-        note: `Phiếu thu cho đơn hàng ${o.order_code}`,
-        created_by: adminId,
-      })
-      .select("receipt_code, public_token")
-      .single();
-
-    if (error) {
-      alert(`Lỗi tạo phiếu thu: ${error.message}`);
-      return;
+  const receiptsByOrderId = useMemo(() => {
+    const map = new Map<string, OrderReceiptLite[]>();
+    for (const r of orderReceipts) {
+      if (!r.order_id || r.status === "void") continue;
+      const arr = map.get(r.order_id) || [];
+      arr.push(r);
+      map.set(r.order_id, arr);
     }
-    const url = `${window.location.origin}/phieu-thu/${data.receipt_code}-${data.public_token}`;
-    navigator.clipboard.writeText(url);
-    alert(`Đã tạo phiếu thu ${data.receipt_code} và copy link 24h gửi khách!`);
+    return map;
+  }, [orderReceipts]);
+
+  function openReceiptModal(o: Order) {
+    const list = receiptsByOrderId.get(o.id) || [];
+    const paid = list
+      .filter((r) => r.status === "paid")
+      .reduce((s, r) => s + Number(r.total_amount || 0), 0);
+    const remaining = Math.max(0, Number(o.total_amount || 0) - paid);
+    setReceiptTarget(o);
+    setRecAmount(remaining > 0 ? String(remaining) : "");
+    setRecMethod(o.payment_method === "vietqr" ? "vietqr" : "cash");
+    setRecMarkPaidNow(false);
+    setRecNote(
+      paid > 0
+        ? `Thanh toán phần còn lại đơn ${o.order_code}`
+        : `Thanh toán đơn ${o.order_code}`
+    );
+    setRecMsg(null);
+  }
+
+  async function handleConfirmOrderReceiptPaid(rec: OrderReceiptLite) {
+    setRecBusy(true);
+    setRecMsg(null);
+    try {
+      const res = await fetch(`/api/admin/receipts/${rec.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "mark_paid",
+          payment_method: rec.payment_method,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Xác nhận thất bại.");
+      setOrderReceipts((prev) =>
+        prev.map((item) =>
+          item.id === rec.id
+            ? {
+                ...item,
+                status: "paid",
+                paid_at: data.receipt?.paid_at || new Date().toISOString(),
+              }
+            : item
+        )
+      );
+      setRecMsg({
+        ok: true,
+        text: `Đã xác nhận thu ${formatVnd(rec.total_amount)} (${rec.receipt_code})!`,
+      });
+    } catch (err) {
+      setRecMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : "Lỗi xác nhận thu tiền.",
+      });
+    } finally {
+      setRecBusy(false);
+    }
+  }
+
+  async function handleVoidOrderReceipt(rec: OrderReceiptLite) {
+    const reason = prompt(
+      `Nhập lý do hủy (soft-void) phiếu thu ${rec.receipt_code}:`
+    );
+    if (!reason || !reason.trim()) return;
+    setRecBusy(true);
+    setRecMsg(null);
+    try {
+      const res = await fetch(`/api/admin/receipts/${rec.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "void",
+          void_note: reason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Hủy phiếu thu thất bại.");
+      setOrderReceipts((prev) => prev.filter((item) => item.id !== rec.id));
+      setRecMsg({
+        ok: true,
+        text: `Đã hủy mềm phiếu thu ${rec.receipt_code}.`,
+      });
+    } catch (err) {
+      setRecMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : "Lỗi hủy phiếu thu.",
+      });
+    } finally {
+      setRecBusy(false);
+    }
   }
 
   return (
@@ -797,7 +886,7 @@ export function OrdersManager({
                   )}
                 </div>
 
-                <div className="text-right">
+                <div className="text-right space-y-0.5">
                   <div className="text-xs text-slate-400">
                     {formatDateTimeVN(o.created_at)}
                   </div>
@@ -808,6 +897,57 @@ export function OrdersManager({
                     Ship: {formatVnd(o.shipping_fee)}
                     {o.voucher_code ? ` • Mã: ${o.voucher_code}` : ""}
                   </div>
+                  {!isVoid && (() => {
+                    const orderRecs = receiptsByOrderId.get(o.id) || [];
+                    const paidSum = orderRecs
+                      .filter((r) => r.status === "paid")
+                      .reduce((s, r) => s + Number(r.total_amount || 0), 0);
+                    const pendingRecs = orderRecs.filter(
+                      (r) => r.status === "unpaid" || r.status === "cash_reported"
+                    );
+                    const totalAmt = Number(o.total_amount || 0);
+                    const remainAmt = Math.max(0, totalAmt - paidSum);
+
+                    if (totalAmt > 0 && paidSum >= totalAmt) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => openReceiptModal(o)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold hover:bg-emerald-200"
+                        >
+                          ✓ Đã thu đủ ({formatVnd(paidSum)})
+                        </button>
+                      );
+                    }
+                    if (paidSum > 0) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => openReceiptModal(o)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-extrabold hover:bg-amber-200"
+                        >
+                          Đã thu {formatVnd(paidSum)} • Còn nợ{" "}
+                          {formatVnd(remainAmt)}
+                        </button>
+                      );
+                    }
+                    if (pendingRecs.length > 0) {
+                      const pendingSum = pendingRecs.reduce(
+                        (s, r) => s + Number(r.total_amount || 0),
+                        0
+                      );
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => openReceiptModal(o)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[11px] font-bold hover:bg-sky-200"
+                        >
+                          Chờ thu {pendingRecs.length} phiếu ({formatVnd(pendingSum)})
+                        </button>
+                      );
+                    }
+                    return null;
+                  })()}
                 </div>
               </div>
 
@@ -987,11 +1127,11 @@ export function OrdersManager({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleCreateReceipt(o)}
+                      onClick={() => openReceiptModal(o)}
                       className="px-2.5 py-2 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-bold inline-flex items-center gap-1"
                     >
                       <Receipt className="w-3.5 h-3.5" />
-                      Phiếu thu
+                      Thu tiền / Cọc
                     </button>
                     <button
                       type="button"
@@ -2174,6 +2314,386 @@ export function OrdersManager({
           </form>
         </div>
       )}
+
+      {/* Modal Thu tiền / Đặt cọc / Phiếu thu từng đợt cho đơn hàng & PO */}
+      {receiptTarget && (() => {
+        const orderRecs = receiptsByOrderId.get(receiptTarget.id) || [];
+        const totalAmt = Number(receiptTarget.total_amount || 0);
+        const paidAmt = orderRecs
+          .filter((r) => r.status === "paid")
+          .reduce((s, r) => s + Number(r.total_amount || 0), 0);
+        const remainAmt = Math.max(0, totalAmt - paidAmt);
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white rounded-3xl w-full max-w-xl p-5 space-y-4 shadow-2xl my-auto">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-extrabold text-slate-900 flex items-center gap-1.5">
+                    <Receipt className="w-4 h-4 text-brand-600" />
+                    Thu tiền & Đặt cọc — {receiptTarget.order_code}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Khách: <b>{receiptTarget.customer_name}</b>
+                    {receiptTarget.phone ? ` • ${receiptTarget.phone}` : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReceiptTarget(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-100"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Tóm tắt công nợ */}
+              <div className="grid grid-cols-3 gap-2">
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-bold text-slate-500">
+                    Tổng đơn
+                  </div>
+                  <div className="text-sm sm:text-base font-black text-slate-900">
+                    {formatVnd(totalAmt)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+                  <div className="text-[11px] font-bold text-emerald-700">
+                    Đã thu
+                  </div>
+                  <div className="text-sm sm:text-base font-black text-emerald-700">
+                    {formatVnd(paidAmt)}
+                  </div>
+                </div>
+                <div
+                  className={`p-3 rounded-2xl border ${
+                    remainAmt > 0
+                      ? "bg-amber-50 border-amber-200"
+                      : "bg-emerald-50 border-emerald-200"
+                  }`}
+                >
+                  <div
+                    className={`text-[11px] font-bold ${
+                      remainAmt > 0 ? "text-amber-800" : "text-emerald-700"
+                    }`}
+                  >
+                    Còn phải thu
+                  </div>
+                  <div
+                    className={`text-sm sm:text-base font-black ${
+                      remainAmt > 0 ? "text-red-600" : "text-emerald-700"
+                    }`}
+                  >
+                    {remainAmt > 0 ? formatVnd(remainAmt) : "0đ (Đã đủ)"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Form tạo phiếu thu đợt mới */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const amt = Math.round(Number(recAmount) || 0);
+                  if (amt <= 0) {
+                    setRecMsg({ ok: false, text: "Vui lòng nhập số tiền > 0đ." });
+                    return;
+                  }
+                  setRecBusy(true);
+                  setRecMsg(null);
+                  try {
+                    const res = await fetch(
+                      `/api/admin/orders/${receiptTarget.id}/receipts`,
+                      {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          amount: amt,
+                          payment_method: recMethod,
+                          mark_paid_now: recMarkPaidNow,
+                          note: recNote,
+                        }),
+                      }
+                    );
+                    const data = await res.json();
+                    if (!res.ok)
+                      throw new Error(data.error || "Tạo phiếu thu thất bại.");
+                    const created = data.receipt as OrderReceiptLite;
+                    setOrderReceipts((prev) => [created, ...prev]);
+
+                    const nextPaid = recMarkPaidNow ? paidAmt + amt : paidAmt;
+                    const nextRemain = Math.max(0, totalAmt - nextPaid);
+                    setRecAmount(nextRemain > 0 ? String(nextRemain) : "");
+                    setRecNote(
+                      nextRemain > 0
+                        ? `Thanh toán phần còn lại đơn ${receiptTarget.order_code}`
+                        : ""
+                    );
+
+                    let msg = data.message as string;
+                    if (!recMarkPaidNow && created.public_token) {
+                      const url = `${window.location.origin}/phieu-thu/${created.receipt_code}-${created.public_token}`;
+                      try {
+                        await navigator.clipboard.writeText(url);
+                        msg += " (Đã copy link VietQR gửi khách!)";
+                      } catch {
+                        // ignore clipboard error
+                      }
+                    }
+                    setRecMsg({ ok: true, text: msg });
+                  } catch (err) {
+                    setRecMsg({
+                      ok: false,
+                      text:
+                        err instanceof Error
+                          ? err.message
+                          : "Lỗi tạo phiếu thu.",
+                    });
+                  } finally {
+                    setRecBusy(false);
+                  }
+                }}
+                className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <label className="text-xs font-bold text-slate-700">
+                      Số tiền thu đợt này (đ) *
+                    </label>
+                    <div className="flex flex-wrap gap-1">
+                      {remainAmt > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecAmount(String(remainAmt));
+                            setRecNote(
+                              paidAmt > 0
+                                ? `Thanh toán phần còn lại đơn ${receiptTarget.order_code}`
+                                : `Thanh toán đủ đơn ${receiptTarget.order_code}`
+                            );
+                          }}
+                          className="px-2 py-0.5 rounded-md bg-brand-100 hover:bg-brand-200 text-brand-800 text-[11px] font-bold"
+                        >
+                          Còn lại ({formatVnd(remainAmt)})
+                        </button>
+                      )}
+                      {totalAmt > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const v = Math.round((totalAmt * 0.3) / 1000) * 1000;
+                              setRecAmount(String(v));
+                              setRecNote(
+                                `Đặt cọc 30% đơn ${receiptTarget.order_code}`
+                              );
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-[11px] font-bold"
+                          >
+                            Cọc 30%
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const v = Math.round((totalAmt * 0.5) / 1000) * 1000;
+                              setRecAmount(String(v));
+                              setRecNote(
+                                `Đặt cọc 50% đơn ${receiptTarget.order_code}`
+                              );
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-[11px] font-bold"
+                          >
+                            Cọc 50%
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    required
+                    type="number"
+                    min={1000}
+                    step={1000}
+                    value={recAmount}
+                    onChange={(e) => setRecAmount(e.target.value)}
+                    placeholder="VD: 3000000"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-extrabold text-brand-700"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-xs font-bold text-slate-600">
+                      Hình thức thanh toán
+                    </label>
+                    <select
+                      value={recMethod}
+                      onChange={(e) =>
+                        setRecMethod(
+                          e.target.value === "cash" ? "cash" : "vietqr"
+                        )
+                      }
+                      className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold"
+                    >
+                      <option value="vietqr">Chuyển khoản VietQR</option>
+                      <option value="cash">Tiền mặt</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-600">
+                      Trạng thái thu tiền
+                    </label>
+                    <select
+                      value={recMarkPaidNow ? "paid" : "unpaid"}
+                      onChange={(e) =>
+                        setRecMarkPaidNow(e.target.value === "paid")
+                      }
+                      className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold"
+                    >
+                      <option value="paid">
+                        ✓ Đã nhận tiền ngay (trừ công nợ luôn)
+                      </option>
+                      <option value="unpaid">
+                        Chưa thu — Tạo link VietQR 24h gửi khách
+                      </option>
+                    </select>
+                  </div>
+                </div>
+
+                <input
+                  value={recNote}
+                  onChange={(e) => setRecNote(e.target.value)}
+                  placeholder="Nội dung đợt thu (VD: Khách cọc đợt 1 trước khi giao hàng)"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                />
+
+                <button
+                  type="submit"
+                  disabled={recBusy}
+                  className={`w-full py-2.5 rounded-xl text-white font-bold text-sm disabled:opacity-50 ${
+                    recMarkPaidNow
+                      ? "bg-emerald-600 hover:bg-emerald-700"
+                      : "bg-brand-600 hover:bg-brand-700"
+                  }`}
+                >
+                  {recBusy
+                    ? "Đang xử lý..."
+                    : recMarkPaidNow
+                    ? `Ghi nhận đã thu ${
+                        Number(recAmount) > 0
+                          ? formatVnd(Number(recAmount))
+                          : ""
+                      }`
+                    : `Tạo Phiếu thu & Copy link VietQR ${
+                        Number(recAmount) > 0
+                          ? formatVnd(Number(recAmount))
+                          : ""
+                      }`}
+                </button>
+              </form>
+
+              {recMsg && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-semibold border ${
+                    recMsg.ok
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                      : "bg-red-50 border-red-200 text-red-700"
+                  }`}
+                >
+                  {recMsg.text}
+                </div>
+              )}
+
+              {/* Lịch sử các đợt phiếu thu của đơn này */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-extrabold text-slate-600 uppercase">
+                  Lịch sử phiếu thu của đơn {receiptTarget.order_code} (
+                  {orderRecs.length})
+                </div>
+                {orderRecs.length === 0 ? (
+                  <div className="text-xs text-slate-400 py-3 text-center bg-slate-50 rounded-xl border border-slate-100">
+                    Chưa có đợt thanh toán / phiếu thu nào.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                    {orderRecs.map((r) => (
+                      <div
+                        key={r.id}
+                        className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono font-extrabold text-brand-700">
+                              {r.receipt_code}
+                            </span>
+                            <span className="font-black text-slate-900">
+                              {formatVnd(r.total_amount)}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                r.status === "paid"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-900"
+                              }`}
+                            >
+                              {r.status === "paid" ? "Đã thu" : "Chờ thu"}
+                            </span>
+                            <span className="text-[10px] text-slate-500 uppercase font-bold">
+                              {r.payment_method}
+                            </span>
+                          </div>
+                          {r.note && (
+                            <div className="text-[11px] text-slate-600 truncate">
+                              {r.note}
+                            </div>
+                          )}
+                          <div className="text-[10px] text-slate-400">
+                            {formatDateTimeVN(r.paid_at || r.created_at)}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const url = `${window.location.origin}/phieu-thu/${r.receipt_code}-${r.public_token}`;
+                              navigator.clipboard.writeText(url);
+                              setRecMsg({
+                                ok: true,
+                                text: `Đã copy link phiếu thu ${r.receipt_code}!`,
+                              });
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold text-[11px]"
+                          >
+                            Copy QR
+                          </button>
+                          {r.status !== "paid" && (
+                            <button
+                              type="button"
+                              disabled={recBusy}
+                              onClick={() => handleConfirmOrderReceiptPaid(r)}
+                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]"
+                            >
+                              Đã thu
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={recBusy}
+                            onClick={() => handleVoidOrderReceipt(r)}
+                            className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold text-[11px]"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
