@@ -5,13 +5,34 @@ export interface WarrantyRemainingInfo {
   label: string;
   months: number;
   days: number;
-  badgeVariant: "active" | "expired" | "swapped" | "void";
+  badgeVariant: "pending" | "active" | "expired" | "swapped" | "void";
 }
 
 export function calculateWarrantyRemaining(
   expiresAt: string,
-  status: WarrantyStatus
+  status: WarrantyStatus,
+  autoActivateAt?: string | null
 ): WarrantyRemainingInfo {
+  if (status === "pending") {
+    let label = "Chờ khách kích hoạt bảo hành";
+    let daysLeft = 7;
+    if (autoActivateAt) {
+      const diffMs = new Date(autoActivateAt).getTime() - Date.now();
+      daysLeft = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+      label =
+        daysLeft > 0
+          ? `Chờ kích hoạt (tự kích hoạt sau ${daysLeft} ngày)`
+          : "Sắp tự động kích hoạt bảo hành";
+    }
+    return {
+      isExpired: false,
+      label,
+      months: 0,
+      days: daysLeft,
+      badgeVariant: "pending",
+    };
+  }
+
   if (status === "void") {
     return {
       isExpired: true,
@@ -83,4 +104,8 @@ export function addMonthsToDate(startDate: Date, months: number): Date {
   const result = new Date(startDate);
   result.setMonth(result.getMonth() + months);
   return result;
+}
+
+export function addDaysToDate(startDate: Date, days: number): Date {
+  return new Date(startDate.getTime() + days * 24 * 60 * 60 * 1000);
 }

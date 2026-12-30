@@ -5,7 +5,7 @@ import type { PublicSettings } from "@/types/database";
 
 export function StorefrontFooter({ settings }: { settings: PublicSettings }) {
   return (
-    <footer className="bg-slate-900 text-slate-300 mt-12">
+    <footer className="bg-slate-900 text-slate-300 mt-12 w-full overflow-x-clip">
       <div className="max-w-7xl mx-auto px-4 py-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
         <div>
           <div className="flex items-center gap-2.5 mb-3">
@@ -62,7 +62,10 @@ export function StorefrontFooter({ settings }: { settings: PublicSettings }) {
               </Link>
             </li>
             <li>
-              <Link href="/blog" className="hover:text-white transition">
+              <Link
+                href="/blog/huong-dan-cai-app-smart-life-tuya"
+                className="hover:text-white transition"
+              >
                 Hướng dẫn cài app Smart Life / Tuya
               </Link>
             </li>

@@ -358,6 +358,17 @@ INSERT INTO public.posts (id, type, title, slug, thumbnail_url, excerpt, content
     E'Chủ nhà trọ và căn hộ dịch vụ thường mất nhiều thời gian chốt điện nước và bàn giao chìa khóa.\n\n## Combo tối ưu từ IOHOME\n1. **Khóa vân tay T800 Wi-Fi:** Cấp mã mở cửa tạm thời cho khách xem phòng, xóa vân tay khi khách trả phòng.\n2. **CB thông minh 63A:** Xem chỉ số kWh theo thời gian thực ngay trên điện thoại.\n3. **Camera AI VISION:** Giám sát bãi xe, hành lang 24/7.\n\nTham khảo thêm hệ thống quản lý cho thuê chuyên sâu tại https://rental.iohome.vn.',
     '["20000000-0000-0000-0000-000000000004","20000000-0000-0000-0000-000000000006","20000000-0000-0000-0000-000000000005"]'::jsonb,
     true
+  ),
+  (
+    '40000000-0000-0000-0000-000000000014',
+    'blog',
+    'Hướng dẫn tải, cài đặt & kết nối ứng dụng Smart Life / Tuya Smart chi tiết từ A–Z',
+    'huong-dan-cai-app-smart-life-tuya',
+    '/banner-smarthome-2030.svg',
+    'Các bước cài app Smart Life hoặc Tuya Smart trên iPhone và Android, kết nối thiết bị Wi-Fi/Zigbee, tạo ngữ cảnh tự động và chia sẻ quyền điều khiển cho cả gia đình.',
+    E'1. Tải ứng dụng Smart Life hoặc Tuya Smart trên App Store (iOS) / Google Play (Android).\n2. Đăng ký tài khoản bằng SĐT (+84) hoặc Email và tạo "Nhà của tôi" trong Quản lý nhà.\n3. Kết nối điện thoại vào Wi-Fi 2.4GHz, bật Bluetooth & Vị trí, giữ nút Reset thiết bị 5-7 giây đến khi đèn nhấp nháy nhanh.\n4. Bấm dấu "+" để thêm thiết bị Wi-Fi trực tiếp (hoặc thêm Hub Zigbee trước rồi thêm thiết bị Zigbee phụ).\n5. Vào mục Ngữ cảnh để hẹn giờ, tự động hóa và chia sẻ quyền điều khiển cho thành viên gia đình.',
+    '["20000000-0000-0000-0000-000000000001","20000000-0000-0000-0000-000000000002","20000000-0000-0000-0000-000000000003"]'::jsonb,
+    true
   )
 ON CONFLICT (slug) DO NOTHING;
 

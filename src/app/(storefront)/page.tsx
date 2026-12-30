@@ -2,18 +2,26 @@ import React from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  Blinds,
   Building2,
   Camera,
+  Cctv,
   ChevronRight,
+  Cpu,
   ExternalLink,
   Flame,
   Hammer,
   Home,
-  Layers,
+  KeyRound,
+  LayoutGrid,
+  Lightbulb,
+  Router,
   ShieldAlert,
   Sparkles,
+  ToggleRight,
   Wrench,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { getCategoryTree, getHomeData, getPublicSettings } from "@/lib/data";
 import { BannerSlider } from "@/components/storefront/BannerSlider";
 import { FlashSaleCountdown } from "@/components/storefront/FlashSaleCountdown";
@@ -57,6 +65,44 @@ const NEED_CARDS = [
     externalUrl: "https://rental.iohome.vn",
   },
 ];
+
+const CATEGORY_VISUALS: Record<
+  string,
+  { icon: LucideIcon; boxClass: string }
+> = {
+  "cong-tac-o-cam": {
+    icon: ToggleRight,
+    boxClass: "bg-blue-50 text-blue-600",
+  },
+  "khoa-cua-chuong-hinh": {
+    icon: KeyRound,
+    boxClass: "bg-indigo-50 text-indigo-600",
+  },
+  "camera-an-ninh": {
+    icon: Cctv,
+    boxClass: "bg-emerald-50 text-emerald-600",
+  },
+  "chieu-sang-quat-tran": {
+    icon: Lightbulb,
+    boxClass: "bg-amber-50 text-amber-600",
+  },
+  "rem-dong-co": {
+    icon: Blinds,
+    boxClass: "bg-violet-50 text-violet-600",
+  },
+  "cb-dieu-khien-trung-tam": {
+    icon: Cpu,
+    boxClass: "bg-cyan-50 text-cyan-700",
+  },
+  "thiet-bi-mang-nguon": {
+    icon: Router,
+    boxClass: "bg-sky-50 text-sky-600",
+  },
+  "cac-san-pham-khac": {
+    icon: LayoutGrid,
+    boxClass: "bg-slate-100 text-slate-600",
+  },
+};
 
 export default async function HomePage() {
   const [{ tree }, homeData, settings] = await Promise.all([
@@ -146,20 +192,29 @@ export default async function HomePage() {
             </Link>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-            {tree.map((cat) => (
-              <Link
-                key={cat.id}
-                href={`/san-pham?danh-muc=${cat.slug}`}
-                className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-col items-center text-center gap-2 hover:border-brand-400 hover:bg-brand-50/40 transition shadow-card"
-              >
-                <div className="w-11 h-11 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center">
-                  <Layers className="w-5 h-5" />
-                </div>
-                <span className="text-xs font-bold text-slate-800 line-clamp-2 leading-snug">
-                  {cat.name}
-                </span>
-              </Link>
-            ))}
+            {tree.map((cat) => {
+              const visual = CATEGORY_VISUALS[cat.slug] || {
+                icon: LayoutGrid,
+                boxClass: "bg-brand-50 text-brand-600",
+              };
+              const CatIcon = visual.icon;
+              return (
+                <Link
+                  key={cat.id}
+                  href={`/san-pham?danh-muc=${cat.slug}`}
+                  className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-col items-center text-center gap-2 hover:border-brand-400 hover:bg-brand-50/40 transition shadow-card"
+                >
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center ${visual.boxClass}`}
+                  >
+                    <CatIcon className="w-5 h-5" />
+                  </div>
+                  <span className="text-xs font-bold text-slate-800 line-clamp-2 leading-snug">
+                    {cat.name}
+                  </span>
+                </Link>
+              );
+            })}
           </div>
         </section>
       )}

@@ -15,9 +15,9 @@ export default async function StorefrontLayout({
   ]);
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col w-full max-w-full overflow-x-clip">
       <StorefrontHeader categories={tree} settings={settings} />
-      <main className="flex-1">{children}</main>
+      <main className="flex-1 w-full min-w-0">{children}</main>
       <StorefrontFooter settings={settings} />
       <FloatingContactButtons settings={settings} />
     </div>

@@ -5,6 +5,7 @@ import {
   Ban,
   Check,
   Copy,
+  QrCode,
   Receipt,
   Save,
   Search,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Order, OrderStatus } from "@/types/database";
+import { QrUidScanner } from "@/components/shared/QrUidScanner";
 import {
   formatDateTimeVN,
   formatVnd,
@@ -43,6 +45,17 @@ export function OrdersManager({
   const [savingId, setSavingId] = useState("");
   const [voidTarget, setVoidTarget] = useState<Order | null>(null);
   const [voidNote, setVoidNote] = useState("");
+
+  // Modal Quét mã UID xuất bán gắn theo đơn hàng
+  const [scanOrderTarget, setScanOrderTarget] = useState<Order | null>(null);
+  const [scanUid, setScanUid] = useState("");
+  const [scanItemIdx, setScanItemIdx] = useState(0);
+  const [scanWarrantyMonths, setScanWarrantyMonths] = useState(12);
+  const [scanSaving, setScanSaving] = useState(false);
+  const [scanMsg, setScanMsg] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
+  const [scannedUidsInSession, setScannedUidsInSession] = useState<string[]>([]);
 
   const [carrierDrafts, setCarrierDrafts] = useState<
     Record<string, { carrier: string; tracking: string }>
@@ -367,6 +380,21 @@ export function OrdersManager({
                     </button>
                     <button
                       type="button"
+                      onClick={() => {
+                        setScanOrderTarget(o);
+                        setScanUid("");
+                        setScanItemIdx(0);
+                        setScanWarrantyMonths(12);
+                        setScanMsg(null);
+                        setScannedUidsInSession([]);
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      Quét UID
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleCreateReceipt(o)}
                       className="px-2.5 py-2 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-bold inline-flex items-center gap-1"
                     >
@@ -461,6 +489,173 @@ export function OrdersManager({
               <Send className="w-4 h-4" />
               Xác nhận Soft-Void đơn hàng
             </button>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Quét mã UID xuất bán gắn đơn hàng (tự kích hoạt sau 7 ngày) */}
+      {scanOrderTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setScanSaving(true);
+              setScanMsg(null);
+              try {
+                const chosenItem = (scanOrderTarget.items || [])[scanItemIdx];
+                const res = await fetch("/api/admin/warranties/scan-sale", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    uid: scanUid,
+                    order_id: scanOrderTarget.id,
+                    product_id: chosenItem?.product_id || null,
+                    product_name:
+                      chosenItem?.product_name ||
+                      `Sản phẩm đơn ${scanOrderTarget.order_code}`,
+                    warranty_months: scanWarrantyMonths,
+                    customer_name: scanOrderTarget.customer_name,
+                    phone: scanOrderTarget.phone,
+                    address: `${scanOrderTarget.address_detail}, ${scanOrderTarget.ward}, ${scanOrderTarget.district}, ${scanOrderTarget.province}`,
+                    mode: "pending_7d",
+                    note: `Xuất bán từ đơn hàng ${scanOrderTarget.order_code}`,
+                  }),
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || "Quét UID thất bại.");
+                setScannedUidsInSession((prev) => [
+                  `${data.warranty.uid} (${data.warranty.product_name})`,
+                  ...prev,
+                ]);
+                setScanUid("");
+                setScanMsg({ ok: true, text: data.message });
+              } catch (err) {
+                setScanMsg({
+                  ok: false,
+                  text:
+                    err instanceof Error ? err.message : "Lỗi quét mã UID.",
+                });
+              } finally {
+                setScanSaving(false);
+              }
+            }}
+            className="bg-white rounded-3xl w-full max-w-md p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-slate-900 flex items-center gap-1.5">
+                <QrCode className="w-4 h-4 text-emerald-600" />
+                Quét UID xuất bán — {scanOrderTarget.order_code}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setScanOrderTarget(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-0.5">
+              <div>
+                Khách: <b>{scanOrderTarget.customer_name}</b> (
+                {scanOrderTarget.phone})
+              </div>
+              <div>
+                Hệ thống sẽ xác thực mã hóa Mask12 và tạo bảo hành trạng thái{" "}
+                <b>Chờ khách kích hoạt (tự kích hoạt sau 7 ngày)</b>.
+              </div>
+            </div>
+
+            {(scanOrderTarget.items || []).length > 0 && (
+              <div>
+                <label className="text-xs font-bold text-slate-600">
+                  Sản phẩm trong đơn
+                </label>
+                <select
+                  value={scanItemIdx}
+                  onChange={(e) => setScanItemIdx(Number(e.target.value))}
+                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+                >
+                  {(scanOrderTarget.items || []).map((item, idx) => (
+                    <option key={item.id} value={idx}>
+                      {item.product_name}
+                      {item.variant_name ? ` (${item.variant_name})` : ""} ×
+                      {item.quantity}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="col-span-2">
+                <label className="text-xs font-bold text-slate-600">
+                  Mã UID (12 chữ cái) *
+                </label>
+                <input
+                  required
+                  value={scanUid}
+                  onChange={(e) => setScanUid(e.target.value)}
+                  placeholder="KMQW-XTRZ-BNHP"
+                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono uppercase"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">
+                  BH (tháng)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={scanWarrantyMonths}
+                  onChange={(e) =>
+                    setScanWarrantyMonths(Number(e.target.value) || 12)
+                  }
+                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <QrUidScanner
+                compact
+                buttonLabel="Quét camera"
+                onScan={(code) => setScanUid(code)}
+              />
+              <button
+                type="submit"
+                disabled={scanSaving}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm disabled:opacity-50"
+              >
+                {scanSaving ? "Đang xác thực..." : "Xác nhận xuất bán UID"}
+              </button>
+            </div>
+
+            {scanMsg && (
+              <div
+                className={`p-3 rounded-xl text-xs font-semibold border ${
+                  scanMsg.ok
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-red-50 border-red-200 text-red-700"
+                }`}
+              >
+                {scanMsg.text}
+              </div>
+            )}
+
+            {scannedUidsInSession.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[11px] font-bold text-slate-500">
+                  Đã quét cho đơn này ({scannedUidsInSession.length}):
+                </div>
+                <ul className="space-y-1 text-xs font-mono text-emerald-800 bg-emerald-50/70 rounded-xl p-2.5">
+                  {scannedUidsInSession.map((item, i) => (
+                    <li key={i}>✓ {item}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </form>
         </div>
       )}

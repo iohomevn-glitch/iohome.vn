@@ -1,16 +1,38 @@
-import { NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { maskPhone, normalizePhone } from "@/lib/format";
 import { calculateWarrantyRemaining } from "@/lib/warranty";
+import { canonicalizeUid, stripUidDashes } from "@/lib/uid-cipher";
+import {
+  autoActivateDueWarranties,
+  resolveWarrantyProductsMap,
+} from "@/lib/warranty-service";
+import {
+  jsonWithCors,
+  normalizeBrand,
+  optionsWithCors,
+} from "@/lib/warranty-cors";
+import type { DeviceWarranty } from "@/types/database";
+
+export async function OPTIONS(request: Request) {
+  return optionsWithCors(request);
+}
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const tab = searchParams.get("tab") === "order" ? "order" : "warranty";
     const rawQuery = (searchParams.get("q") || "").trim();
+    const rawBrandParam = (searchParams.get("brand") || "").trim().toLowerCase();
+    const filterBrand =
+      rawBrandParam === "aivision" || rawBrandParam === "ai-vision"
+        ? "aivision"
+        : rawBrandParam === "sefort"
+        ? "sefort"
+        : null;
 
     if (!rawQuery) {
-      return NextResponse.json(
+      return jsonWithCors(
+        request,
         { error: "Vui lòng nhập mã UID, mã đơn hàng hoặc số điện thoại." },
         { status: 400 }
       );
@@ -36,25 +58,42 @@ export async function GET(request: Request) {
         phone: maskPhone(o.phone),
       }));
 
-      return NextResponse.json({ orders: safeOrders });
+      return jsonWithCors(request, { orders: safeOrders });
     }
 
-    // Tab Bảo hành UID: tìm theo UID hoặc SĐT
-    const { data: warranties } = await supabase
+    // Tự động kích hoạt các thiết bị đã quá hạn 7 ngày chờ trước khi trả kết quả tra cứu
+    await autoActivateDueWarranties();
+
+    // Tab Bảo hành UID: hỗ trợ cả dạng KMQW-XTRZ-BNHP, KMQWXTRZBNHP hoặc SĐT
+    const canonUid = canonicalizeUid(rawQuery);
+    const rawUid = stripUidDashes(rawQuery);
+    const orFilters = [
+      `uid.ilike.${upperCode}`,
+      `uid.ilike.${canonUid}`,
+      `uid.ilike.${rawUid}`,
+    ];
+    if (cleanPhone.length >= 9) {
+      orFilters.push(`phone.eq.${cleanPhone}`);
+    }
+
+    let queryBuilder = supabase
       .from("device_warranties")
       .select("*")
-      .or(`uid.ilike.${upperCode},phone.eq.${cleanPhone}`)
+      .or(orFilters.join(","))
       .order("created_at", { ascending: false })
       .limit(20);
 
-    const warrantyList = warranties || [];
-    const uidSet = new Set<string>();
-    const phoneSet = new Set<string>();
+    if (filterBrand) {
+      queryBuilder = queryBuilder.eq("brand", normalizeBrand(filterBrand));
+    }
 
+    const { data: warranties } = await queryBuilder;
+    const warrantyList = (warranties || []) as DeviceWarranty[];
+
+    const productMetaMap = await resolveWarrantyProductsMap(warrantyList);
+
+    const phoneSet = new Set<string>();
     for (const w of warrantyList) {
-      uidSet.add(w.uid);
-      if (w.replaced_from_uid) uidSet.add(w.replaced_from_uid);
-      if (w.replaced_by_uid) uidSet.add(w.replaced_by_uid);
       if (w.phone) phoneSet.add(normalizePhone(w.phone));
     }
 
@@ -75,20 +114,22 @@ export async function GET(request: Request) {
       created_at: string;
     }[] = [];
 
-    if (warrantyList.length > 0) {
-      const phonesArr = Array.from(phoneSet);
-      const { data: ticketRows } = await supabase
-        .from("service_tickets")
-        .select(
-          "id, ticket_code, type, uids_json, issue_description, resolution_note, technician_name, scheduled_at, completed_at, status, before_images_json, after_images_json, created_at"
-        )
-        .in("phone", phonesArr)
-        .neq("status", "cancelled")
-        .order("completed_at", { ascending: false, nullsFirst: false })
-        .order("created_at", { ascending: false })
-        .limit(50);
+    if (warrantyList.length > 0 && phoneSet.size > 0) {
+      const phonesArr = Array.from(phoneSet).filter(Boolean);
+      if (phonesArr.length > 0) {
+        const { data: ticketRows } = await supabase
+          .from("service_tickets")
+          .select(
+            "id, ticket_code, type, uids_json, issue_description, resolution_note, technician_name, scheduled_at, completed_at, status, before_images_json, after_images_json, created_at"
+          )
+          .in("phone", phonesArr)
+          .neq("status", "cancelled")
+          .order("completed_at", { ascending: false, nullsFirst: false })
+          .order("created_at", { ascending: false })
+          .limit(50);
 
-      tickets = (ticketRows || []) as typeof tickets;
+        tickets = (ticketRows || []) as typeof tickets;
+      }
     }
 
     const enriched = warrantyList.map((w) => {
@@ -98,31 +139,47 @@ export async function GET(request: Request) {
       const history = tickets.filter((t) => {
         const tUids = Array.isArray(t.uids_json) ? t.uids_json : [];
         return tUids.some((u) =>
-          relatedUids.some((r) => r.toUpperCase() === String(u).toUpperCase())
+          relatedUids.some(
+            (r) => stripUidDashes(r) === stripUidDashes(String(u))
+          )
         );
       });
+
+      const meta = productMetaMap.get(w.id);
 
       return {
         id: w.id,
         uid: w.uid,
+        brand: meta?.brand || w.brand || "iohome",
         product_name: w.product_name,
+        product_description: meta?.product_description || null,
+        product_image_url: meta?.product_image_url || null,
+        product_slug: meta?.product_slug || null,
         customer_name: w.customer_name,
-        phone: maskPhone(w.phone),
+        phone: w.phone ? maskPhone(w.phone) : "",
         warranty_months: w.warranty_months,
         activated_at: w.activated_at,
         expires_at: w.expires_at,
+        sold_at: w.sold_at || null,
+        auto_activate_at: w.auto_activate_at || null,
+        activation_source: w.activation_source || "staff",
         status: w.status,
         replaced_by_uid: w.replaced_by_uid,
         replaced_from_uid: w.replaced_from_uid,
-        remaining: calculateWarrantyRemaining(w.expires_at, w.status),
+        remaining: calculateWarrantyRemaining(
+          w.expires_at,
+          w.status,
+          w.auto_activate_at
+        ),
         history,
       };
     });
 
-    return NextResponse.json({ warranties: enriched });
+    return jsonWithCors(request, { warranties: enriched });
   } catch (err) {
     console.error("[GET /api/lookup]", err);
-    return NextResponse.json(
+    return jsonWithCors(
+      request,
       { error: "Lỗi tra cứu dữ liệu, vui lòng thử lại." },
       { status: 500 }
     );

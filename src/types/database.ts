@@ -178,7 +178,34 @@ export interface Voucher {
   is_active: boolean;
 }
 
-export type WarrantyStatus = "active" | "expired" | "swapped" | "void";
+export type WarrantyBrand = "iohome" | "aivision" | "sefort";
+
+export interface UidSkuCatalogItem {
+  serial_sku: string;
+  product_name: string;
+  description: string | null;
+  image_url: string | null;
+  warranty_months: number;
+  brand: WarrantyBrand;
+  product_id: string | null;
+  created_at: string;
+  updated_at: string;
+  product?: {
+    id: string;
+    sku: string;
+    slug: string;
+    name: string;
+    images_json?: string[];
+  } | null;
+}
+
+export type WarrantyStatus = "pending" | "active" | "expired" | "swapped" | "void";
+export type WarrantyActivationSource =
+  | "staff"
+  | "customer_otp"
+  | "auto_7d"
+  | "install_ticket"
+  | "swap";
 
 export interface DeviceWarranty {
   id: string;
@@ -188,10 +215,20 @@ export interface DeviceWarranty {
   order_id: string | null;
   customer_name: string;
   phone: string;
+  email?: string | null;
   address: string | null;
   warranty_months: number;
   activated_at: string;
   expires_at: string;
+  sold_at?: string | null;
+  auto_activate_at?: string | null;
+  decoded_serial?: string | null;
+  serial_sku?: string | null;
+  brand?: WarrantyBrand;
+  product_description?: string | null;
+  product_image_url?: string | null;
+  activation_source?: WarrantyActivationSource;
+  otp_verified_at?: string | null;
   status: WarrantyStatus;
   replaced_by_uid: string | null;
   replaced_from_uid: string | null;
@@ -282,6 +319,14 @@ export interface Settings extends PublicSettings {
   telegram_chat_id: string | null;
   shipping_api_token: string | null;
   shipping_shop_id: string | null;
+  uid_secret_key_hex?: string | null;
+  uid_auto_activate_days?: number | null;
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  smtp_user?: string | null;
+  smtp_pass?: string | null;
+  smtp_from?: string | null;
+  cors_allowed_origins?: string | null;
 }
 
 export interface CartItem {

@@ -20,7 +20,7 @@ export default async function AboutPage() {
           Về chúng tôi
         </span>
         <h1 className="text-2xl sm:text-4xl font-extrabold leading-tight">
-          IOHOME.VN — Giải pháp Nhà Thông Minh Tuya Thực Dụng & Minh Bạch
+          IOHOME.VN — Giải pháp Nhà Thông Minh Tuya Thực Tế & Minh Bạch
         </h1>
         <p className="text-sm sm:text-base text-brand-100 leading-relaxed max-w-3xl">
           Chúng tôi tập trung vào các thiết bị Smarthome hệ sinh thái Tuya / Smart

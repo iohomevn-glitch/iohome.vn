@@ -1,19 +1,63 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Building2,
+  Cctv,
+  ExternalLink,
   Flame,
+  Gauge,
+  KeyRound,
   RotateCcw,
   Search,
   SlidersHorizontal,
   Truck,
   Wifi,
   X,
+  Zap,
 } from "lucide-react";
 import type { Category, CategoryNode, Product } from "@/types/database";
 import { ProductCard } from "./ProductCard";
 import { calcDiscountPercent, getEffectivePrice } from "@/lib/format";
+
+type RentalGroupKey = "all" | "meter" | "cb" | "lock" | "camera";
+
+const RENTAL_GROUPS: {
+  key: RentalGroupKey;
+  label: string;
+  catSlugs: string[];
+}[] = [
+  { key: "all", label: "Tất cả thiết bị Nhà trọ", catSlugs: [] },
+  {
+    key: "meter",
+    label: "Đồng hồ điện & nước",
+    catSlugs: ["dong-ho-dien-nuoc-thong-minh"],
+  },
+  {
+    key: "cb",
+    label: "CB đo điện kWh",
+    catSlugs: ["cb-thong-minh"],
+  },
+  {
+    key: "lock",
+    label: "Khóa cổng & phòng từ xa",
+    catSlugs: [
+      "khoa-cua-cong",
+      "khoa-cua-go",
+      "khoa-cua-nhom",
+      "khoa-khach-san",
+      "khoa-tu",
+      "thiet-bi-kiem-soat-ra-vao",
+      "bo-dieu-khien-khong-day",
+    ],
+  },
+  {
+    key: "camera",
+    label: "Camera hành lang & bãi xe",
+    catSlugs: ["camera-ai-vision", "camera-trong-nha", "camera-ngoai-troi"],
+  },
+];
 
 const PRICE_RANGES = [
   { key: "under-1m", label: "Dưới 1 triệu", min: 0, max: 1_000_000 },
@@ -67,6 +111,33 @@ export function ProductCatalogClient({
   const [connection, setConnection] = useState(initial.connection);
   const [sort, setSort] = useState(initial.sort || "newest");
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [rentalGroup, setRentalGroup] = useState<RentalGroupKey>("all");
+
+  // Đồng bộ state khi điều hướng từ Header / Mobile Drawer / Mega Menu
+  useEffect(() => {
+    setQ(initial.q);
+    setCategorySlug(initial.categorySlug);
+    setTag(initial.tag);
+    setSaleOnly(initial.sale);
+    setFreeshipOnly(initial.freeship);
+    setNoHubOnly(initial.noHub);
+    setPriceRange(initial.priceRange);
+    setBrand(initial.brand);
+    setConnection(initial.connection);
+    setSort(initial.sort || "newest");
+    setRentalGroup("all");
+  }, [
+    initial.q,
+    initial.categorySlug,
+    initial.tag,
+    initial.sale,
+    initial.freeship,
+    initial.noHub,
+    initial.priceRange,
+    initial.brand,
+    initial.connection,
+    initial.sort,
+  ]);
 
   const brands = useMemo(() => {
     const set = new Set<string>(["Tuya", "Smart Life", "AI VISION", "IOHOME"]);
@@ -91,6 +162,18 @@ export function ProductCatalogClient({
     const qLower = q.trim().toLowerCase();
     const rangeObj = PRICE_RANGES.find((r) => r.key === priceRange);
 
+    let rentalCatIds: Set<string> | null = null;
+    if (tag === "nha-tro" && rentalGroup !== "all") {
+      const grp = RENTAL_GROUPS.find((g) => g.key === rentalGroup);
+      if (grp && grp.catSlugs.length > 0) {
+        rentalCatIds = new Set(
+          categoriesFlat
+            .filter((c) => grp.catSlugs.includes(c.slug))
+            .map((c) => c.id)
+        );
+      }
+    }
+
     const list = products.filter((p) => {
       if (qLower) {
         const hitName = p.name.toLowerCase().includes(qLower);
@@ -104,6 +187,10 @@ export function ProductCatalogClient({
       }
 
       if (tag && !(p.solution_tags || []).includes(tag)) {
+        return false;
+      }
+
+      if (rentalCatIds && (!p.category_id || !rentalCatIds.has(p.category_id))) {
         return false;
       }
 
@@ -183,6 +270,7 @@ export function ProductCatalogClient({
     brand,
     connection,
     sort,
+    rentalGroup,
   ]);
 
   function resetAll() {
@@ -196,7 +284,16 @@ export function ProductCatalogClient({
     setBrand("");
     setConnection("");
     setSort("newest");
+    setRentalGroup("all");
     router.replace("/san-pham");
+  }
+
+  function handleSelectCategory(slug: string) {
+    setCategorySlug(slug);
+    if (slug && tag) {
+      setTag("");
+    }
+    setRentalGroup("all");
   }
 
   const activeCategoryName = categoriesFlat.find(
@@ -236,7 +333,7 @@ export function ProductCatalogClient({
         <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
           <button
             type="button"
-            onClick={() => setCategorySlug("")}
+            onClick={() => handleSelectCategory("")}
             className={`w-full text-left px-3 py-1.5 rounded-lg text-sm ${
               !categorySlug
                 ? "bg-brand-50 text-brand-700 font-bold"
@@ -249,7 +346,7 @@ export function ProductCatalogClient({
             <div key={parent.id} className="space-y-0.5">
               <button
                 type="button"
-                onClick={() => setCategorySlug(parent.slug)}
+                onClick={() => handleSelectCategory(parent.slug)}
                 className={`w-full text-left px-3 py-1.5 rounded-lg text-sm font-semibold ${
                   categorySlug === parent.slug
                     ? "bg-brand-600 text-white"
@@ -262,7 +359,7 @@ export function ProductCatalogClient({
                 <button
                   key={sub.id}
                   type="button"
-                  onClick={() => setCategorySlug(sub.slug)}
+                  onClick={() => handleSelectCategory(sub.slug)}
                   className={`w-full text-left pl-6 pr-3 py-1 rounded-lg text-xs ${
                     categorySlug === sub.slug
                       ? "bg-brand-100 text-brand-800 font-bold"
@@ -345,7 +442,81 @@ export function ProductCatalogClient({
   );
 
   return (
-    <div className="max-w-7xl mx-auto px-3 sm:px-4 py-5 space-y-4">
+    <div className="max-w-7xl mx-auto px-3 sm:px-4 py-5 space-y-4 w-full min-w-0">
+      {/* Khối chuyên biệt khi xem Giải pháp Nhà trọ & CHDV */}
+      {tag === "nha-tro" && !categorySlug && (
+        <section className="rounded-3xl bg-gradient-to-br from-orange-50 via-amber-50 to-white border border-orange-200 p-4 sm:p-6 shadow-card space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-2 max-w-2xl">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 text-orange-800 text-xs font-bold">
+                <Building2 className="w-3.5 h-3.5" />
+                Giải pháp chuyên biệt cho Chủ Nhà trọ & Căn hộ dịch vụ (CHDV)
+              </span>
+              <h2 className="text-lg sm:text-2xl font-extrabold text-slate-900 leading-snug">
+                Hệ sinh thái phần cứng & phần mềm quản lý vận hành{" "}
+                <span className="text-orange-600">IOHOME Rental</span>
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                Chọn lọc đúng các thiết bị cốt lõi cho nhà trọ & CHDV: Đồng hồ
+                điện/nước thông minh tự chốt chỉ số, CB đo kWh đóng ngắt từ xa,
+                Khóa cổng/phòng cấp mã TTLock & Tuya và Camera AI giám sát hành
+                lang, bãi xe.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <a
+                href="https://rental.iohome.vn"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-sm shadow-sm transition w-full sm:w-auto"
+              >
+                Mở hệ thống rental.iohome.vn
+                <ExternalLink className="w-4 h-4 shrink-0" />
+              </a>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            {[
+              { icon: Gauge, label: "Đồng hồ điện / nước tự chốt số" },
+              { icon: Zap, label: "CB đo kWh & đóng ngắt từ xa" },
+              { icon: KeyRound, label: "Khóa vân tay cấp mã qua App" },
+              { icon: Cctv, label: "Camera hành lang & bãi xe 24/7" },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <div
+                  key={item.label}
+                  className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/90 border border-orange-100 text-slate-700 font-semibold"
+                >
+                  <Icon className="w-4 h-4 text-orange-600 shrink-0" />
+                  <span className="leading-snug">{item.label}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Lọc nhanh 4 nhóm thiết bị Nhà trọ */}
+          <div className="flex flex-wrap gap-2 pt-1">
+            {RENTAL_GROUPS.map((g) => (
+              <button
+                key={g.key}
+                type="button"
+                onClick={() => setRentalGroup(g.key)}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                  rentalGroup === g.key
+                    ? "bg-orange-600 text-white border-orange-600 shadow-xs"
+                    : "bg-white text-slate-700 border-orange-200 hover:bg-orange-50"
+                }`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Header & Search */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-card">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -384,8 +555,8 @@ export function ProductCatalogClient({
         </div>
 
         {/* 3 Nút lọc nhanh 1 chạm + Sắp xếp */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full pb-0.5">
             <button
               type="button"
               onClick={() => setSaleOnly((v) => !v)}

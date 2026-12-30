@@ -12,7 +12,7 @@ const PACKAGES = [
     features: [
       "5 Công tắc cảm ứng thông minh Tuya Wi-Fi/Zigbee",
       "1 Bộ điều khiển hồng ngoại điều khiển Máy lạnh & TV",
-      "1 Khóa cửa vân tay hoặc Cảm biến cửa chống trộm",
+      "1 Cảm biến cửa chống trộm thông minh",
       "Miễn phí công lắp đặt & cài đặt ngữ cảnh Smart Life",
       "Kích hoạt bảo hành điện tử UID 24 tháng tận nơi",
     ],

@@ -18,11 +18,17 @@ export default async function LookupPage({
   const sp = await searchParams;
   const uidParam = typeof sp.uid === "string" ? sp.uid : "";
   const qParam = typeof sp.q === "string" ? sp.q : "";
-  const tabParam = sp.tab === "order" ? "order" : "warranty";
+  const rawTab = typeof sp.tab === "string" ? sp.tab : "";
+  const tabParam: "warranty" | "activate" | "order" =
+    rawTab === "order"
+      ? "order"
+      : rawTab === "activate"
+      ? "activate"
+      : "warranty";
 
   return (
     <LookupPageClient
-      initialTab={uidParam ? "warranty" : tabParam}
+      initialTab={rawTab === "activate" ? "activate" : uidParam ? "warranty" : tabParam}
       initialQuery={uidParam || qParam}
     />
   );

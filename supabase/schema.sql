@@ -271,14 +271,24 @@ CREATE TABLE IF NOT EXISTS public.device_warranties (
   uid TEXT NOT NULL UNIQUE,
   product_id UUID REFERENCES public.products(id) ON DELETE SET NULL,
   product_name TEXT NOT NULL,
+  product_description TEXT,
+  product_image_url TEXT,
+  brand TEXT NOT NULL DEFAULT 'iohome' CHECK (brand IN ('iohome', 'aivision', 'sefort')),
+  serial_sku TEXT,
   order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
   customer_name TEXT NOT NULL,
   phone TEXT NOT NULL,
+  email TEXT,
   address TEXT,
   warranty_months INTEGER NOT NULL DEFAULT 12 CHECK (warranty_months > 0),
+  sold_at TIMESTAMPTZ,
+  auto_activate_at TIMESTAMPTZ,
   activated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   expires_at TIMESTAMPTZ NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'expired', 'swapped', 'void')),
+  decoded_serial TEXT,
+  activation_source TEXT NOT NULL DEFAULT 'staff' CHECK (activation_source IN ('staff', 'customer_otp', 'auto_7d', 'install_ticket', 'swap')),
+  otp_verified_at TIMESTAMPTZ,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('pending', 'active', 'expired', 'swapped', 'void')),
   replaced_by_uid TEXT,
   replaced_from_uid TEXT,
   note TEXT,
@@ -286,6 +296,43 @@ CREATE TABLE IF NOT EXISTS public.device_warranties (
 );
 CREATE INDEX IF NOT EXISTS idx_warranties_phone ON public.device_warranties(phone);
 CREATE INDEX IF NOT EXISTS idx_warranties_uid ON public.device_warranties(uid);
+CREATE INDEX IF NOT EXISTS idx_warranties_pending_auto_activate ON public.device_warranties(auto_activate_at) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_warranties_order ON public.device_warranties(order_id) WHERE order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_warranties_brand ON public.device_warranties(brand);
+CREATE INDEX IF NOT EXISTS idx_warranties_serial_sku ON public.device_warranties(serial_sku) WHERE serial_sku IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.uid_sku_catalog (
+  serial_sku TEXT PRIMARY KEY,
+  product_name TEXT NOT NULL,
+  description TEXT,
+  image_url TEXT,
+  warranty_months INTEGER NOT NULL DEFAULT 12 CHECK (warranty_months > 0),
+  brand TEXT NOT NULL DEFAULT 'iohome' CHECK (brand IN ('iohome', 'aivision', 'sefort')),
+  product_id UUID REFERENCES public.products(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_uid_sku_catalog_brand ON public.uid_sku_catalog(brand);
+CREATE INDEX IF NOT EXISTS idx_uid_sku_catalog_product ON public.uid_sku_catalog(product_id) WHERE product_id IS NOT NULL;
+ALTER TABLE public.uid_sku_catalog ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS public.warranty_activation_otps (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  uid TEXT NOT NULL,
+  decoded_serial TEXT,
+  customer_name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  email TEXT NOT NULL,
+  address TEXT,
+  otp_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_warranty_otps_uid_email ON public.warranty_activation_otps(uid, email, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_warranty_otps_active ON public.warranty_activation_otps(expires_at) WHERE consumed_at IS NULL;
+ALTER TABLE public.warranty_activation_otps ENABLE ROW LEVEL SECURITY;
 
 -- ----------------------------------------------------------------------------
 -- 13. SERVICE_TICKETS (Phiếu Lắp đặt / Bảo hành / Sửa chữa + Link 24h)
@@ -366,6 +413,14 @@ CREATE TABLE IF NOT EXISTS public.settings (
   shipping_carrier_default TEXT NOT NULL DEFAULT 'manual',
   shipping_api_token TEXT,
   shipping_shop_id TEXT,
+  uid_secret_key_hex TEXT DEFAULT '9f4c2b8e17a0d634f5e91b2c8a47d0e3',
+  uid_auto_activate_days INTEGER NOT NULL DEFAULT 7 CHECK (uid_auto_activate_days BETWEEN 1 AND 90),
+  smtp_host TEXT,
+  smtp_port INTEGER DEFAULT 465,
+  smtp_user TEXT,
+  smtp_pass TEXT,
+  smtp_from TEXT,
+  cors_allowed_origins TEXT DEFAULT 'https://iohome.vn, https://www.iohome.vn, https://iohome-vn.vercel.app, https://aivision.io.vn, https://www.aivision.io.vn, https://sefort.io.vn, https://www.sefort.io.vn',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

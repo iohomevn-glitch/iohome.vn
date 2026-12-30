@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
-import { QrCode, Save, Send, Truck } from "lucide-react";
+import { Eye, EyeOff, KeyRound, Mail, QrCode, Save, Send, Truck } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Settings } from "@/types/database";
 import { buildVietQrUrl, VIETNAM_BANKS } from "@/lib/vietqr";
+import { isValidSecretKeyHex } from "@/lib/uid-cipher";
 
 export function SettingsManager({
   initialSettings,
@@ -14,9 +15,18 @@ export function SettingsManager({
   const [form, setForm] = useState<Settings>(initialSettings);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
+  const [showUidKey, setShowUidKey] = useState(false);
+
+  const uidKeyTrimmed = (form.uid_secret_key_hex || "").trim();
+  const uidKeyValid =
+    uidKeyTrimmed.length === 0 || isValidSecretKeyHex(uidKeyTrimmed);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    if (uidKeyTrimmed && !isValidSecretKeyHex(uidKeyTrimmed)) {
+      setMsg("Lỗi: Secret Key UID phải gồm đúng 32 ký tự Hex (0-9, a-f).");
+      return;
+    }
     setSaving(true);
     setMsg("");
     try {
@@ -38,6 +48,17 @@ export function SettingsManager({
           shipping_carrier_default: form.shipping_carrier_default || "manual",
           shipping_api_token: form.shipping_api_token?.trim() || null,
           shipping_shop_id: form.shipping_shop_id?.trim() || null,
+          uid_secret_key_hex: uidKeyTrimmed || null,
+          uid_auto_activate_days: Math.max(
+            1,
+            Math.min(90, Number(form.uid_auto_activate_days) || 7)
+          ),
+          smtp_host: form.smtp_host?.trim() || null,
+          smtp_port: form.smtp_port ? Number(form.smtp_port) : 465,
+          smtp_user: form.smtp_user?.trim() || null,
+          smtp_pass: form.smtp_pass?.trim() || null,
+          smtp_from: form.smtp_from?.trim() || null,
+          cors_allowed_origins: form.cors_allowed_origins?.trim() || null,
           updated_at: new Date().toISOString(),
         });
       if (error) throw new Error(error.message);
@@ -297,8 +318,188 @@ export function SettingsManager({
         </div>
       </div>
 
+      {/* 5. Secret Key mã hóa UID Mask12 / Unmask12 */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5">
+            <KeyRound className="w-4 h-4 text-brand-600" />
+            5. Mã hóa UID bảo hành (Mask12 / Unmask12) & Tự động kích hoạt
+          </h2>
+          {uidKeyTrimmed && (
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                uidKeyValid
+                  ? "bg-emerald-100 text-emerald-800"
+                  : "bg-red-100 text-red-700"
+              }`}
+            >
+              {uidKeyValid
+                ? "32/32 ký tự Hex hợp lệ"
+                : `${uidKeyTrimmed.length}/32 ký tự — Phải đúng 32 ký tự 0-9, a-f`}
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-slate-500">
+          Nhập đúng chuỗi 32 ký tự Hex (<code>SECRET_KEY_HEX</code>) giống file
+          Excel tạo tem UID của IOHOME. Key được lưu bảo mật chỉ Admin xem được,
+          không bao giờ lộ ra phía khách hàng.
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="sm:col-span-2">
+            <label className="text-xs font-bold text-slate-600">
+              Secret Key UID (32 ký tự Hex: 0-9, a-f)
+            </label>
+            <div className="relative mt-1">
+              <input
+                type={showUidKey ? "text" : "password"}
+                value={form.uid_secret_key_hex || ""}
+                onChange={(e) =>
+                  setForm({ ...form, uid_secret_key_hex: e.target.value })
+                }
+                placeholder="VD: 9f4c2b8e17a0d634f5e91b2c8a47d0e3"
+                maxLength={32}
+                className="w-full pl-3 pr-10 py-2.5 rounded-xl border border-slate-200 text-sm font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setShowUidKey((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800"
+                title={showUidKey ? "Ẩn key" : "Hiện key"}
+              >
+                {showUidKey ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-bold text-slate-600">
+              Tự kích hoạt sau (ngày)
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={90}
+              value={form.uid_auto_activate_days ?? 7}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  uid_auto_activate_days: Number(e.target.value) || 7,
+                })
+              }
+              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
+            />
+            <div className="text-[11px] text-slate-400 mt-1">
+              Mặc định 7 ngày nếu khách không tự kích hoạt
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label className="text-xs font-bold text-slate-600">
+            Tên miền được phép gọi chung API Bảo hành (CORS Whitelist — phân
+            tách bằng dấu phẩy)
+          </label>
+          <textarea
+            rows={2}
+            value={form.cors_allowed_origins || ""}
+            onChange={(e) =>
+              setForm({ ...form, cors_allowed_origins: e.target.value })
+            }
+            placeholder="https://iohome.vn, https://aivision.io.vn, https://sefort.io.vn"
+            className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
+          />
+          <div className="text-[11px] text-slate-400 mt-1">
+            Cho phép website <b>aivision.io.vn</b> và <b>sefort.io.vn</b> dùng
+            chung hệ thống tra cứu & kích hoạt OTP bảo hành từ IOHOME.
+          </div>
+        </div>
+      </div>
+
+      {/* 6. Email SMTP gửi OTP kích hoạt bảo hành */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-3">
+        <h2 className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5">
+          <Mail className="w-4 h-4 text-emerald-600" />
+          6. Cấu hình Email SMTP gửi mã OTP bảo hành (Zoho Mail / Gmail)
+        </h2>
+        <p className="text-xs text-slate-500">
+          Dùng để gửi mã xác nhận OTP 6 chữ số khi khách tự kích hoạt bảo hành
+          điện tử. Nếu bỏ trống, hệ thống tự lấy theo biến môi trường{" "}
+          <code>SMTP_*</code> trên Vercel.
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="sm:col-span-2">
+            <label className="text-xs font-bold text-slate-600">SMTP Host</label>
+            <input
+              value={form.smtp_host || ""}
+              onChange={(e) => setForm({ ...form, smtp_host: e.target.value })}
+              placeholder="smtp.zoho.com hoặc smtp.gmail.com"
+              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-bold text-slate-600">SMTP Port</label>
+            <input
+              type="number"
+              value={form.smtp_port ?? 465}
+              onChange={(e) =>
+                setForm({ ...form, smtp_port: Number(e.target.value) || 465 })
+              }
+              placeholder="465"
+              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-bold text-slate-600">
+              Email gửi (SMTP User)
+            </label>
+            <input
+              type="email"
+              value={form.smtp_user || ""}
+              onChange={(e) => setForm({ ...form, smtp_user: e.target.value })}
+              placeholder="support@iohome.vn"
+              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-bold text-slate-600">
+              Mật khẩu ứng dụng (App Password)
+            </label>
+            <input
+              type="password"
+              value={form.smtp_pass || ""}
+              onChange={(e) => setForm({ ...form, smtp_pass: e.target.value })}
+              placeholder="••••••••••••"
+              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-bold text-slate-600">
+              Tên người gửi (From)
+            </label>
+            <input
+              value={form.smtp_from || ""}
+              onChange={(e) => setForm({ ...form, smtp_from: e.target.value })}
+              placeholder='"IOHOME.VN" <support@iohome.vn>'
+              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+            />
+          </div>
+        </div>
+      </div>
+
       {msg && (
-        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold">
+        <div
+          className={`p-3.5 rounded-2xl border text-sm font-semibold ${
+            msg.startsWith("Lỗi")
+              ? "bg-red-50 border-red-200 text-red-700"
+              : "bg-emerald-50 border-emerald-200 text-emerald-800"
+          }`}
+        >
           {msg}
         </div>
       )}

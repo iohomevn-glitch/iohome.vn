@@ -98,14 +98,14 @@ export function StorefrontHeader({
       </div>
 
       {/* Main Sticky Header */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 shadow-sm">
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 shadow-sm w-full">
         <div className="max-w-7xl mx-auto px-3 sm:px-4">
           {/* Row 1: Logo + Search + Cart */}
-          <div className="h-14 md:h-16 flex items-center gap-2.5 sm:gap-4">
+          <div className="h-14 md:h-16 flex items-center gap-2 sm:gap-4 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-1.5 rounded-xl text-slate-700 hover:bg-slate-100 active:bg-slate-200"
+              className="lg:hidden p-2 rounded-xl text-slate-700 hover:bg-slate-100 active:bg-slate-200 shrink-0"
               aria-label="Mở danh mục"
             >
               <Menu className="w-6 h-6" />
@@ -135,14 +135,14 @@ export function StorefrontHeader({
             {/* Search bar */}
             <form
               onSubmit={handleSearch}
-              className="flex-1 max-w-xl mx-auto relative"
+              className="flex-1 min-w-0 max-w-xl mx-auto relative"
             >
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Tìm công tắc Zigbee, khóa vân tay, mã SKU..."
-                className="w-full h-10 pl-3.5 pr-10 rounded-xl bg-slate-100 border border-transparent focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-100 text-sm outline-none transition"
+                className="w-full min-w-0 h-10 pl-3.5 pr-10 rounded-xl bg-slate-100 border border-transparent focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-100 text-sm outline-none transition"
               />
               <button
                 type="submit"
@@ -172,7 +172,7 @@ export function StorefrontHeader({
                 <ShoppingCart className="w-5 h-5" />
                 <span className="hidden sm:inline">Giỏ hàng</span>
                 {totalCount > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-accent-600 text-white text-[11px] font-bold flex items-center justify-center shadow">
+                  <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-accent-600 text-white text-[11px] font-bold flex items-center justify-center shadow">
                     {totalCount > 99 ? "99+" : totalCount}
                   </span>
                 )}
