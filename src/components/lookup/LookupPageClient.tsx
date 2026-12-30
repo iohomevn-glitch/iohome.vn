@@ -91,7 +91,6 @@ interface LookupPoOrderItem {
   po_code: string;
   customer_name: string;
   phone: string;
-  address: string | null;
   sold_at: string;
   devices: {
     id: string;
@@ -129,6 +128,7 @@ export function LookupPageClient({
 }) {
   const [tab, setTab] = useState<"warranty" | "activate" | "order">(initialTab);
   const [query, setQuery] = useState(initialQuery);
+  const [orderPhone, setOrderPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState("");
@@ -196,16 +196,27 @@ export function LookupPageClient({
   );
 
   const runSearch = useCallback(
-    async (targetTab: "warranty" | "order", qVal: string) => {
+    async (targetTab: "warranty" | "order", qVal: string, phoneVal?: string) => {
       const clean = qVal.trim();
       if (!clean) return;
+      if (targetTab === "order" && !(phoneVal || "").trim()) {
+        setError(
+          "Vui lòng nhập kèm Số điện thoại đặt hàng để xác thực tra cứu đơn."
+        );
+        return;
+      }
       setLoading(true);
       setError("");
       setSearched(true);
       try {
-        const res = await fetch(
-          `/api/lookup?tab=${targetTab}&q=${encodeURIComponent(clean)}`
-        );
+        const params = new URLSearchParams({
+          tab: targetTab,
+          q: clean,
+        });
+        if (targetTab === "order" && phoneVal) {
+          params.set("phone", phoneVal.trim());
+        }
+        const res = await fetch(`/api/lookup?${params.toString()}`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Tra cứu thất bại.");
         if (targetTab === "warranty") {
@@ -224,8 +235,8 @@ export function LookupPageClient({
   );
 
   useEffect(() => {
-    if (initialQuery && initialTab !== "activate") {
-      runSearch(initialTab === "order" ? "order" : "warranty", initialQuery);
+    if (initialQuery && initialTab === "warranty") {
+      runSearch("warranty", initialQuery);
     }
   }, [initialQuery, initialTab, runSearch]);
 
@@ -334,8 +345,8 @@ export function LookupPageClient({
           Tra cứu Bảo hành UID & Đơn hàng
         </h1>
         <p className="text-xs sm:text-sm text-slate-500">
-          Nhập mã UID trên tem thiết bị, mã đơn hàng hoặc số điện thoại để kiểm
-          tra minh bạch
+          Quét mã UID trên tem thiết bị để kiểm tra bảo hành, hoặc nhập Mã đơn +
+          SĐT để xem đơn hàng bảo mật
         </p>
       </div>
 
@@ -634,46 +645,68 @@ export function LookupPageClient({
         )}
 
         {tab !== "activate" && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              runSearch(tab, query);
-            }}
-            className="flex flex-col sm:flex-row gap-2.5"
-          >
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                tab === "warranty"
-                  ? "Nhập mã UID (VD: XWAZ-UXCB-KSTP), mã PO hoặc SĐT..."
-                  : "Nhập mã đơn (DH... / PO-...) hoặc SĐT đặt hàng..."
-              }
-              className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
-            />
-          </div>
-          <div className="flex gap-2">
-            {tab === "warranty" && (
-              <QrUidScanner
-                buttonLabel="Quét tem UID"
-                onScan={(code) => {
-                  setQuery(code);
-                  runSearch("warranty", code);
-                }}
-              />
-            )}
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex-1 sm:flex-none px-6 py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm disabled:opacity-50"
+          <div className="space-y-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                runSearch(tab, query, tab === "order" ? orderPhone : undefined);
+              }}
+              className="flex flex-col sm:flex-row gap-2.5"
             >
-              {loading ? "Đang tìm..." : "Tra cứu"}
-            </button>
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  required
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={
+                    tab === "warranty"
+                      ? "Nhập hoặc quét mã UID trên tem (VD: XWAZ-UXCB-KSTP)..."
+                      : "Mã đơn hàng / Mã PO (VD: DH26... hoặc PO-20261225-002) *"
+                  }
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
+                />
+              </div>
+
+              {tab === "order" && (
+                <div className="sm:w-56">
+                  <input
+                    required
+                    type="tel"
+                    value={orderPhone}
+                    onChange={(e) => setOrderPhone(e.target.value)}
+                    placeholder="SĐT đặt hàng (bắt buộc) *"
+                    className="w-full px-3.5 py-3 rounded-xl border border-slate-200 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
+                  />
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                {tab === "warranty" && (
+                  <QrUidScanner
+                    buttonLabel="Quét tem UID"
+                    onScan={(code) => {
+                      setQuery(code);
+                      runSearch("warranty", code);
+                    }}
+                  />
+                )}
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex-1 sm:flex-none px-6 py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm disabled:opacity-50"
+                >
+                  {loading ? "Đang tìm..." : "Tra cứu"}
+                </button>
+              </div>
+            </form>
+            <p className="text-[11px] text-slate-400">
+              {tab === "warranty"
+                ? "🔒 Bảo mật thông tin: Chỉ tra cứu theo đúng Mã UID trên tem; tên & SĐT chủ sở hữu được che mờ."
+                : "🔒 Bảo mật đơn hàng: Yêu cầu khớp đúng cả Mã đơn / Mã PO và Số điện thoại đặt hàng; thông tin cá nhân được che mờ."}
+            </p>
           </div>
-        </form>
         )}
 
         {error && tab !== "activate" && (
@@ -986,7 +1019,6 @@ export function LookupPageClient({
                         Khách hàng: <b>{po.customer_name}</b>
                         {po.phone ? ` (${po.phone})` : ""}
                       </span>
-                      {po.address && <span>Địa chỉ: {po.address}</span>}
                     </div>
 
                     <div className="border-t border-slate-100 pt-2.5 space-y-1.5">

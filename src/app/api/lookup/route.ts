@@ -1,5 +1,9 @@
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { maskPhone, normalizePhone } from "@/lib/format";
+import {
+  maskCustomerName,
+  maskPhoneStrict,
+  normalizePhone,
+} from "@/lib/format";
 import { calculateWarrantyRemaining } from "@/lib/warranty";
 import { canonicalizeUid, stripUidDashes } from "@/lib/uid-cipher";
 import {
@@ -22,6 +26,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const tab = searchParams.get("tab") === "order" ? "order" : "warranty";
     const rawQuery = (searchParams.get("q") || "").trim();
+    const rawPhone = (searchParams.get("phone") || "").trim();
     const rawBrandParam = (searchParams.get("brand") || "").trim().toLowerCase();
     const filterBrand =
       rawBrandParam === "aivision" || rawBrandParam === "ai-vision"
@@ -33,37 +38,54 @@ export async function GET(request: Request) {
     if (!rawQuery) {
       return jsonWithCors(
         request,
-        { error: "Vui lòng nhập mã UID, mã đơn hàng hoặc số điện thoại." },
+        {
+          error:
+            tab === "order"
+              ? "Vui lòng nhập Mã đơn hàng (hoặc Mã PO) và Số điện thoại đặt hàng."
+              : "Vui lòng nhập hoặc quét mã UID trên tem thiết bị.",
+        },
         { status: 400 }
       );
     }
 
     const supabase = createSupabaseAdminClient();
-    const cleanPhone = normalizePhone(rawQuery);
     const upperCode = rawQuery.toUpperCase();
 
+    // =========================================================================
+    // TAB ĐƠN HÀNG: BẮT BUỘC KHỚP ĐỒNG THỜI (MÃ ĐƠN / MÃ PO) + (SĐT ĐẶT HÀNG)
+    // =========================================================================
     if (tab === "order") {
+      const cleanPhone = normalizePhone(rawPhone);
+      if (!cleanPhone || cleanPhone.length < 9) {
+        return jsonWithCors(
+          request,
+          {
+            error:
+              "Để bảo mật thông tin đơn hàng, vui lòng nhập đầy đủ Số điện thoại đặt hàng đi kèm Mã đơn / Mã PO.",
+          },
+          { status: 400 }
+        );
+      }
+
       const [{ data: orders }, { data: batchRows }] = await Promise.all([
         supabase
           .from("orders")
           .select(
             "id, order_code, customer_name, phone, province, district, ward, payment_method, subtotal, discount_amount, shipping_fee, total_amount, voucher_code, shipping_carrier, tracking_code, status, created_at, items:order_items(id, product_name, variant_name, quantity, unit_price, is_addon)"
           )
-          .or(`order_code.ilike.${upperCode},phone.eq.${cleanPhone}`)
+          .ilike("order_code", upperCode)
+          .eq("phone", cleanPhone)
           .neq("status", "void")
           .order("created_at", { ascending: false })
-          .limit(15),
-        // Tra cứu thêm các lô xuất bán sỉ / dự án theo đúng mã PO trong note hoặc theo SĐT
+          .limit(10),
+        // Đơn sỉ / dự án theo mã PO + đúng SĐT đặt hàng
         supabase
           .from("device_warranties")
           .select(
-            "id, uid, product_name, brand, customer_name, phone, address, warranty_months, sold_at, activated_at, expires_at, auto_activate_at, status, note, created_at"
+            "id, uid, product_name, brand, customer_name, phone, warranty_months, sold_at, activated_at, expires_at, auto_activate_at, status, note, created_at"
           )
-          .or(
-            cleanPhone.length >= 9
-              ? `note.ilike.${rawQuery},note.ilike.${rawQuery} |%,phone.eq.${cleanPhone}`
-              : `note.ilike.${rawQuery},note.ilike.${rawQuery} |%`
-          )
+          .or(`note.ilike.${rawQuery},note.ilike.${rawQuery} |%`)
+          .eq("phone", cleanPhone)
           .neq("status", "void")
           .order("created_at", { ascending: false })
           .limit(100),
@@ -71,17 +93,17 @@ export async function GET(request: Request) {
 
       const safeOrders = (orders || []).map((o) => ({
         ...o,
-        phone: maskPhone(o.phone),
+        customer_name: maskCustomerName(o.customer_name),
+        phone: maskPhoneStrict(o.phone),
       }));
 
-      // Gom nhóm các thiết bị theo mã PO (phần trước dấu " | " trong note)
+      // Gom nhóm thiết bị theo đúng mã PO khớp
       const batchMap = new Map<
         string,
         {
           po_code: string;
           customer_name: string;
           phone: string;
-          address: string | null;
           sold_at: string;
           devices: {
             id: string;
@@ -101,22 +123,15 @@ export async function GET(request: Request) {
         const poPart = String(row.note || "")
           .split(" | ")[0]
           .trim();
-        if (!poPart) continue;
-        // Nếu khách tìm theo mã PO (không phải SĐT), chỉ lấy đúng mã PO khớp
-        if (
-          cleanPhone.length < 9 &&
-          poPart.toUpperCase() !== upperCode
-        ) {
-          continue;
-        }
+        if (!poPart || poPart.toUpperCase() !== upperCode) continue;
+
         const key = `${poPart.toUpperCase()}__${row.phone || ""}`;
         let grp = batchMap.get(key);
         if (!grp) {
           grp = {
             po_code: poPart,
-            customer_name: row.customer_name,
-            phone: row.phone ? maskPhone(row.phone) : "",
-            address: row.address || null,
+            customer_name: maskCustomerName(row.customer_name),
+            phone: row.phone ? maskPhoneStrict(row.phone) : "",
             sold_at: row.sold_at || row.created_at,
             devices: [],
           };
@@ -146,10 +161,24 @@ export async function GET(request: Request) {
       });
     }
 
-    // Tự động kích hoạt các thiết bị đã quá hạn 7 ngày chờ trước khi trả kết quả tra cứu
-    await autoActivateDueWarranties();
+    // =========================================================================
+    // TAB BẢO HÀNH UID: CHỈ TRA BẰNG MÃ UID (KHÔNG CHO TRA TỰ DO BẰNG SĐT / PO)
+    // =========================================================================
+    const digitsOnly = rawQuery.replace(/[\s.\-()+]/g, "");
+    if (/^\d{8,13}$/.test(digitsOnly)) {
+      return jsonWithCors(
+        request,
+        {
+          error:
+            "Để bảo mật thông tin khách hàng, mục Tra cứu BH chỉ hỗ trợ tra theo Mã UID trên tem thiết bị. Nếu muốn tra theo Mã đơn/PO, vui lòng chuyển sang tab Đơn hàng và nhập kèm SĐT.",
+        },
+        { status: 400 }
+      );
+    }
 
-    // Tab Bảo hành UID: hỗ trợ cả dạng KMQW-XTRZ-BNHP, KMQWXTRZBNHP, mã PO lô hàng hoặc SĐT
+    // Tự động kích hoạt các thiết bị đã quá hạn 7 ngày chờ trước khi trả kết quả tra cứu
+    await autoActivateDueWarranties(rawQuery);
+
     const canonUid = canonicalizeUid(rawQuery);
     const rawUid = stripUidDashes(rawQuery);
     const orFilters = [
@@ -157,19 +186,13 @@ export async function GET(request: Request) {
       `uid.ilike.${canonUid}`,
       `uid.ilike.${rawUid}`,
     ];
-    if (rawQuery.length >= 4) {
-      orFilters.push(`note.ilike.${rawQuery}`, `note.ilike.${rawQuery} |%`);
-    }
-    if (cleanPhone.length >= 9) {
-      orFilters.push(`phone.eq.${cleanPhone}`);
-    }
 
     let queryBuilder = supabase
       .from("device_warranties")
       .select("*")
       .or(orFilters.join(","))
       .order("created_at", { ascending: false })
-      .limit(20);
+      .limit(5);
 
     if (filterBrand) {
       queryBuilder = queryBuilder.eq("brand", normalizeBrand(filterBrand));
@@ -243,8 +266,9 @@ export async function GET(request: Request) {
         product_description: meta?.product_description || null,
         product_image_url: meta?.product_image_url || null,
         product_slug: meta?.product_slug || null,
-        customer_name: w.customer_name,
-        phone: w.phone ? maskPhone(w.phone) : "",
+        // Che mờ tên & che chặt SĐT (chỉ hiện 2 số đầu + 2 số cuối), KHÔNG trả địa chỉ/email
+        customer_name: maskCustomerName(w.customer_name),
+        phone: w.phone ? maskPhoneStrict(w.phone) : "",
         warranty_months: w.warranty_months,
         activated_at: w.activated_at,
         expires_at: w.expires_at,

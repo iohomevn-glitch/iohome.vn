@@ -60,6 +60,36 @@ export function maskPhone(phone: string): string {
   return `${clean.slice(0, 4)}***${clean.slice(-3)}`;
 }
 
+/**
+ * Che chặt số điện thoại cho trang tra cứu công khai:
+ * Chỉ giữ 2 số đầu + 2 số cuối (VD: 0987824089 -> 09******89), không lộ 4 số cuối.
+ */
+export function maskPhoneStrict(phone: string): string {
+  const clean = normalizePhone(phone);
+  if (!clean) return "";
+  if (clean.length <= 4) return "****";
+  return `${clean.slice(0, 2)}${"*".repeat(Math.max(4, clean.length - 4))}${clean.slice(-2)}`;
+}
+
+/**
+ * Che mờ họ tên cho trang tra cứu công khai:
+ * VD: "PHAM CONG SON" -> "P*** C*** S**"
+ */
+export function maskCustomerName(name: string): string {
+  const clean = name.trim();
+  if (!clean) return "";
+  if (clean.toLowerCase().includes("chờ khách kích hoạt")) {
+    return clean;
+  }
+  return clean
+    .split(/\s+/)
+    .map((word) => {
+      if (word.length <= 1) return "*";
+      return `${word[0]}${"*".repeat(Math.min(4, word.length - 1))}`;
+    })
+    .join(" ");
+}
+
 export function generateBusinessCode(prefix: "DH" | "DV" | "PT"): string {
   const now = new Date();
   const yy = String(now.getFullYear()).slice(-2);
