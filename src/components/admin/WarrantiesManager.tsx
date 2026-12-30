@@ -152,6 +152,7 @@ export function WarrantiesManager({
         (w.email || "").toLowerCase().includes(q) ||
         w.customer_name.toLowerCase().includes(q) ||
         w.product_name.toLowerCase().includes(q) ||
+        (w.note || "").toLowerCase().includes(q) ||
         (w.decoded_serial || "").toLowerCase().includes(q) ||
         (w.serial_sku || "").toLowerCase().includes(q)
       );
@@ -1061,7 +1062,7 @@ export function WarrantiesManager({
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm UID, SKU tem, SĐT, Email..."
+                  placeholder="Tìm UID, Mã PO, SKU tem, SĐT, Email..."
                   className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
