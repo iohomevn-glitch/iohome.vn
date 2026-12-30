@@ -23,7 +23,7 @@ export default async function AdminReportsPage() {
     supabase
       .from("receipts")
       .select(
-        "id, receipt_code, order_id, ticket_id, customer_name, phone, total_amount, payment_method, status, paid_at, void_note, note, created_at"
+        "id, receipt_code, order_id, ticket_id, customer_name, phone, total_amount, payment_method, account_type, buyer_company_name, buyer_tax_code, status, paid_at, void_note, note, created_at"
       )
       .order("created_at", { ascending: false })
       .limit(2000),

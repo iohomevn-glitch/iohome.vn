@@ -41,7 +41,7 @@ export default async function AdminOrdersPage() {
     supabase
       .from("receipts")
       .select(
-        "id, receipt_code, order_id, total_amount, payment_method, status, paid_at, note, public_token, created_at"
+        "id, receipt_code, order_id, total_amount, payment_method, account_type, buyer_company_name, buyer_tax_code, buyer_invoice_email, status, paid_at, note, public_token, created_at"
       )
       .not("order_id", "is", null)
       .neq("status", "void")

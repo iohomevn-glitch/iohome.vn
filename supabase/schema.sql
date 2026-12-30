@@ -382,6 +382,10 @@ CREATE TABLE IF NOT EXISTS public.receipts (
   items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
   total_amount NUMERIC(12,0) NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
   payment_method TEXT NOT NULL DEFAULT 'vietqr' CHECK (payment_method IN ('cash', 'vietqr')),
+  account_type TEXT NOT NULL DEFAULT 'personal' CHECK (account_type IN ('personal', 'company')),
+  buyer_company_name TEXT,
+  buyer_tax_code TEXT,
+  buyer_invoice_email TEXT,
   status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid', 'cash_reported', 'paid', 'void')),
   paid_at TIMESTAMPTZ,
   void_at TIMESTAMPTZ,
@@ -393,6 +397,7 @@ CREATE TABLE IF NOT EXISTS public.receipts (
 CREATE INDEX IF NOT EXISTS idx_receipts_order ON public.receipts(order_id);
 CREATE INDEX IF NOT EXISTS idx_receipts_ticket ON public.receipts(ticket_id);
 CREATE INDEX IF NOT EXISTS idx_receipts_status ON public.receipts(status);
+CREATE INDEX IF NOT EXISTS idx_receipts_account_type ON public.receipts(account_type);
 
 -- ----------------------------------------------------------------------------
 -- 15. SETTINGS (Cài đặt chung - Singleton id = 1)
@@ -408,6 +413,11 @@ CREATE TABLE IF NOT EXISTS public.settings (
   bank_bin TEXT NOT NULL DEFAULT '970422',
   bank_account TEXT NOT NULL DEFAULT '0909000888',
   bank_owner TEXT NOT NULL DEFAULT 'CONG TY TNHH IOHOME',
+  company_legal_name TEXT NOT NULL DEFAULT '',
+  company_tax_code TEXT NOT NULL DEFAULT '',
+  company_bank_bin TEXT NOT NULL DEFAULT '970422',
+  company_bank_account TEXT NOT NULL DEFAULT '',
+  company_bank_owner TEXT NOT NULL DEFAULT '',
   telegram_bot_token TEXT,
   telegram_chat_id TEXT,
   shipping_carrier_default TEXT NOT NULL DEFAULT 'manual',
@@ -438,7 +448,12 @@ SELECT
   bank_account,
   bank_owner,
   shipping_carrier_default,
-  updated_at
+  updated_at,
+  company_legal_name,
+  company_tax_code,
+  company_bank_bin,
+  company_bank_account,
+  company_bank_owner
 FROM public.settings;
 
 GRANT SELECT ON public.public_settings TO anon, authenticated;

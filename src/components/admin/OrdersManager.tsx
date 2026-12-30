@@ -55,6 +55,10 @@ export interface OrderReceiptLite {
   order_id: string | null;
   total_amount: number;
   payment_method: "vietqr" | "cash";
+  account_type?: "personal" | "company";
+  buyer_company_name?: string | null;
+  buyer_tax_code?: string | null;
+  buyer_invoice_email?: string | null;
   status: "unpaid" | "cash_reported" | "paid" | "void";
   paid_at: string | null;
   note: string | null;
@@ -184,6 +188,12 @@ export function OrdersManager({
   const [receiptTarget, setReceiptTarget] = useState<Order | null>(null);
   const [recAmount, setRecAmount] = useState("");
   const [recMethod, setRecMethod] = useState<"vietqr" | "cash">("vietqr");
+  const [recAccountType, setRecAccountType] = useState<"personal" | "company">(
+    "personal"
+  );
+  const [recBuyerCompany, setRecBuyerCompany] = useState("");
+  const [recBuyerTaxCode, setRecBuyerTaxCode] = useState("");
+  const [recBuyerEmail, setRecBuyerEmail] = useState("");
   const [recMarkPaidNow, setRecMarkPaidNow] = useState(false);
   const [recNote, setRecNote] = useState("");
   const [recBusy, setRecBusy] = useState(false);
@@ -553,9 +563,17 @@ export function OrdersManager({
       .filter((r) => r.status === "unpaid" || r.status === "cash_reported")
       .reduce((s, r) => s + Number(r.total_amount || 0), 0);
     const unbilled = Math.max(0, Number(o.total_amount || 0) - paid - pending);
+    const hasVatLine = (o.items || []).some((it) =>
+      /thuế\s*gtgt|\bvat\b/i.test(it.product_name || "")
+    );
+    const prevCompanyRec = list.find((r) => r.account_type === "company");
     setReceiptTarget(o);
     setRecAmount(unbilled > 0 ? String(unbilled) : "");
     setRecMethod("vietqr");
+    setRecAccountType(hasVatLine || prevCompanyRec ? "company" : "personal");
+    setRecBuyerCompany(prevCompanyRec?.buyer_company_name || "");
+    setRecBuyerTaxCode(prevCompanyRec?.buyer_tax_code || "");
+    setRecBuyerEmail(prevCompanyRec?.buyer_invoice_email || "");
     setRecMarkPaidNow(false);
     setRecNote(
       paid > 0
@@ -2650,7 +2668,12 @@ export function OrdersManager({
         const paidAmt = orderRecs
           .filter((r) => r.status === "paid")
           .reduce((s, r) => s + Number(r.total_amount || 0), 0);
+        const pendingAmt = orderRecs
+          .filter((r) => r.status === "unpaid" || r.status === "cash_reported")
+          .reduce((s, r) => s + Number(r.total_amount || 0), 0);
         const remainAmt = Math.max(0, totalAmt - paidAmt);
+        const unbilledAmt = Math.max(0, totalAmt - paidAmt - pendingAmt);
+        const isFullyBilled = totalAmt > 0 && unbilledAmt <= 0;
 
         return (
           <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto">
@@ -2717,7 +2740,31 @@ export function OrdersManager({
                 </div>
               </div>
 
-              {/* Form tạo phiếu thu đợt mới */}
+              {/* Ẩn hoàn toàn khung tạo phiếu mới nếu đã lập đủ 100% giá trị đơn */}
+              {isFullyBilled ? (
+                <div
+                  className={`p-3.5 rounded-2xl border text-xs font-semibold ${
+                    remainAmt <= 0
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                      : "bg-sky-50 border-sky-200 text-sky-900"
+                  }`}
+                >
+                  {remainAmt <= 0 ? (
+                    <>
+                      ✓ Đơn <b>{receiptTarget.order_code}</b> đã thu đủ{" "}
+                      <b>{formatVnd(paidAmt)}</b> (100% giá trị đơn).
+                    </>
+                  ) : (
+                    <>
+                      ✓ Đã lập đủ phiếu thu cho 100% giá trị đơn (Đã thu{" "}
+                      <b>{formatVnd(paidAmt)}</b> + Chờ thu{" "}
+                      <b>{formatVnd(pendingAmt)}</b>). Bấm <b>Copy QR</b>,{" "}
+                      <b>Đã thu</b> hoặc <b>Hủy</b> ở danh sách bên dưới.
+                    </>
+                  )}
+                </div>
+              ) : (
+              /* Form tạo phiếu thu đợt mới */
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
@@ -2737,6 +2784,13 @@ export function OrdersManager({
                         body: JSON.stringify({
                           amount: amt,
                           payment_method: recMethod,
+                          account_type: recAccountType,
+                          buyer_company_name:
+                            recAccountType === "company" ? recBuyerCompany : null,
+                          buyer_tax_code:
+                            recAccountType === "company" ? recBuyerTaxCode : null,
+                          buyer_invoice_email:
+                            recAccountType === "company" ? recBuyerEmail : null,
                           mark_paid_now: recMarkPaidNow,
                           note: recNote,
                         }),
@@ -2748,11 +2802,10 @@ export function OrdersManager({
                     const created = data.receipt as OrderReceiptLite;
                     setOrderReceipts((prev) => [created, ...prev]);
 
-                    const nextPaid = recMarkPaidNow ? paidAmt + amt : paidAmt;
-                    const nextRemain = Math.max(0, totalAmt - nextPaid);
-                    setRecAmount(nextRemain > 0 ? String(nextRemain) : "");
+                    const nextUnbilled = Math.max(0, unbilledAmt - amt);
+                    setRecAmount(nextUnbilled > 0 ? String(nextUnbilled) : "");
                     setRecNote(
-                      nextRemain > 0
+                      nextUnbilled > 0
                         ? `Thanh toán phần còn lại đơn ${receiptTarget.order_code}`
                         : ""
                     );
@@ -2782,26 +2835,81 @@ export function OrdersManager({
                 }}
                 className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3"
               >
+                {/* Chọn TK nhận: Cá nhân hay Công ty (VAT) */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRecAccountType("personal")}
+                    className={`py-2 px-2.5 rounded-xl border text-xs font-extrabold transition ${
+                      recAccountType === "personal"
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    TK Cá nhân (Không VAT)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecAccountType("company")}
+                    className={`py-2 px-2.5 rounded-xl border text-xs font-extrabold transition ${
+                      recAccountType === "company"
+                        ? "bg-indigo-600 text-white border-indigo-600"
+                        : "bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                    }`}
+                  >
+                    TK Công ty (Xuất VAT)
+                  </button>
+                </div>
+
+                {recAccountType === "company" && (
+                  <div className="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                    <div className="text-[11px] font-bold text-indigo-900">
+                      Thông tin Công ty bên mua (hiện trên phiếu thu VAT — tùy chọn):
+                    </div>
+                    <input
+                      value={recBuyerCompany}
+                      onChange={(e) => setRecBuyerCompany(e.target.value)}
+                      placeholder="Tên Công ty khách hàng (VD: CÔNG TY TNHH ABC)"
+                      className="w-full px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        value={recBuyerTaxCode}
+                        onChange={(e) => setRecBuyerTaxCode(e.target.value)}
+                        placeholder="Mã số thuế (MST)"
+                        className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-mono"
+                      />
+                      <input
+                        type="email"
+                        value={recBuyerEmail}
+                        onChange={(e) => setRecBuyerEmail(e.target.value)}
+                        placeholder="Email nhận hóa đơn VAT"
+                        className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <label className="text-xs font-bold text-slate-700">
                       Số tiền thu đợt này (đ) *
                     </label>
                     <div className="flex flex-wrap gap-1">
-                      {remainAmt > 0 && (
+                      {unbilledAmt > 0 && (
                         <button
                           type="button"
                           onClick={() => {
-                            setRecAmount(String(remainAmt));
+                            setRecAmount(String(unbilledAmt));
                             setRecNote(
-                              paidAmt > 0
+                              paidAmt > 0 || pendingAmt > 0
                                 ? `Thanh toán phần còn lại đơn ${receiptTarget.order_code}`
                                 : `Thanh toán đủ đơn ${receiptTarget.order_code}`
                             );
                           }}
                           className="px-2 py-0.5 rounded-md bg-brand-100 hover:bg-brand-200 text-brand-800 text-[11px] font-bold"
                         >
-                          Còn lại ({formatVnd(remainAmt)})
+                          Chưa lập ({formatVnd(unbilledAmt)})
                         </button>
                       )}
                       {totalAmt > 0 && (
@@ -2809,7 +2917,10 @@ export function OrdersManager({
                           <button
                             type="button"
                             onClick={() => {
-                              const v = Math.round((totalAmt * 0.3) / 1000) * 1000;
+                              const v = Math.min(
+                                unbilledAmt,
+                                Math.round((totalAmt * 0.3) / 1000) * 1000
+                              );
                               setRecAmount(String(v));
                               setRecNote(
                                 `Đặt cọc 30% đơn ${receiptTarget.order_code}`
@@ -2822,7 +2933,10 @@ export function OrdersManager({
                           <button
                             type="button"
                             onClick={() => {
-                              const v = Math.round((totalAmt * 0.5) / 1000) * 1000;
+                              const v = Math.min(
+                                unbilledAmt,
+                                Math.round((totalAmt * 0.5) / 1000) * 1000
+                              );
                               setRecAmount(String(v));
                               setRecNote(
                                 `Đặt cọc 50% đơn ${receiptTarget.order_code}`
@@ -2923,6 +3037,7 @@ export function OrdersManager({
                       }`}
                 </button>
               </form>
+              )}
 
               {recMsg && (
                 <div
@@ -2973,7 +3088,18 @@ export function OrdersManager({
                             <span className="text-[10px] text-slate-500 uppercase font-bold">
                               {r.payment_method}
                             </span>
+                            {r.account_type === "company" && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">
+                                TK Công ty
+                              </span>
+                            )}
                           </div>
+                          {(r.buyer_company_name || r.buyer_tax_code) && (
+                            <div className="text-[11px] text-indigo-800 font-semibold truncate">
+                              {r.buyer_company_name}
+                              {r.buyer_tax_code ? ` • MST: ${r.buyer_tax_code}` : ""}
+                            </div>
+                          )}
                           {r.note && (
                             <div className="text-[11px] text-slate-600 truncate">
                               {r.note}

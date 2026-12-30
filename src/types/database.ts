@@ -276,6 +276,7 @@ export interface ReceiptItem {
 }
 
 export type ReceiptStatus = "unpaid" | "cash_reported" | "paid" | "void";
+export type ReceiptAccountType = "personal" | "company";
 
 export interface Receipt {
   id: string;
@@ -290,6 +291,10 @@ export interface Receipt {
   items_json: ReceiptItem[];
   total_amount: number;
   payment_method: "cash" | "vietqr";
+  account_type?: ReceiptAccountType;
+  buyer_company_name?: string | null;
+  buyer_tax_code?: string | null;
+  buyer_invoice_email?: string | null;
   status: ReceiptStatus;
   paid_at: string | null;
   void_at: string | null;
@@ -310,6 +315,11 @@ export interface PublicSettings {
   bank_bin: string;
   bank_account: string;
   bank_owner: string;
+  company_legal_name?: string;
+  company_tax_code?: string;
+  company_bank_bin?: string;
+  company_bank_account?: string;
+  company_bank_owner?: string;
   shipping_carrier_default: string;
   updated_at: string;
 }

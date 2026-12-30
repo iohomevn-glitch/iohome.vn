@@ -39,7 +39,7 @@ export default async function PublicReceiptPage({
   const { data: receipt } = await supabase
     .from("receipts")
     .select(
-      "receipt_code, customer_name, phone, address, items_json, total_amount, payment_method, status, paid_at, void_at, void_note, note, link_expires_at, created_at"
+      "receipt_code, customer_name, phone, address, items_json, total_amount, payment_method, account_type, buyer_company_name, buyer_tax_code, buyer_invoice_email, status, paid_at, void_at, void_note, note, link_expires_at, created_at"
     )
     .eq("receipt_code", receiptCode)
     .eq("public_token", publicToken)

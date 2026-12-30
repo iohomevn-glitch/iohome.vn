@@ -24,6 +24,10 @@ export interface PublicReceiptData {
   items_json: ReceiptItem[];
   total_amount: number;
   payment_method: "cash" | "vietqr";
+  account_type?: "personal" | "company";
+  buyer_company_name?: string | null;
+  buyer_tax_code?: string | null;
+  buyer_invoice_email?: string | null;
   status: ReceiptStatus;
   paid_at: string | null;
   void_at: string | null;
@@ -47,13 +51,30 @@ export function PublicReceiptView({
   const items = Array.isArray(receipt.items_json) ? receipt.items_json : [];
   const isPaid = receipt.status === "paid";
   const isVoid = receipt.status === "void";
+  const isCompanyAccount = receipt.account_type === "company";
+
+  const activeBankBin = isCompanyAccount
+    ? settings.company_bank_bin || settings.bank_bin
+    : settings.bank_bin;
+  const activeBankAccount = isCompanyAccount
+    ? (settings.company_bank_account || "").trim()
+    : (settings.bank_account || "").trim();
+  const activeBankOwner = isCompanyAccount
+    ? (
+        settings.company_bank_owner ||
+        settings.company_legal_name ||
+        ""
+      )
+        .trim()
+        .toUpperCase()
+    : (settings.bank_owner || "").trim().toUpperCase();
 
   const vietQrUrl =
-    !isPaid && !isVoid && settings.bank_account
+    !isPaid && !isVoid && activeBankAccount
       ? buildVietQrUrl({
-          bankBin: settings.bank_bin,
-          accountNo: settings.bank_account,
-          accountName: settings.bank_owner,
+          bankBin: activeBankBin,
+          accountNo: activeBankAccount,
+          accountName: activeBankOwner,
           amount: receipt.total_amount,
           addInfo: receipt.receipt_code,
         })
@@ -134,9 +155,16 @@ export function PublicReceiptView({
               />
             </div>
             <div>
-              <div className="font-extrabold text-lg leading-tight">
-                IOHOME.VN
+              <div className="font-extrabold text-base sm:text-lg leading-tight">
+                {isCompanyAccount && settings.company_legal_name
+                  ? settings.company_legal_name
+                  : "IOHOME.VN"}
               </div>
+              {isCompanyAccount && settings.company_tax_code && (
+                <div className="text-[11px] text-amber-300 font-mono font-bold">
+                  MST: {settings.company_tax_code}
+                </div>
+              )}
               <div className="text-[11px] text-slate-300">
                 {settings.address}
               </div>
@@ -145,9 +173,9 @@ export function PublicReceiptView({
               </div>
             </div>
           </div>
-          <div className="text-right">
+          <div className="text-right shrink-0">
             <div className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">
-              Phiếu thu điện tử
+              {isCompanyAccount ? "Phiếu thu Công ty (VAT)" : "Phiếu thu điện tử"}
             </div>
             <div className="font-mono font-extrabold text-base text-amber-300">
               {receipt.receipt_code}
@@ -208,19 +236,45 @@ export function PublicReceiptView({
           )}
 
           {/* Thông tin khách hàng */}
-          <div className="text-sm space-y-1 bg-slate-50 rounded-2xl p-4 border border-slate-100">
+          <div className="text-sm space-y-1.5 bg-slate-50 rounded-2xl p-4 border border-slate-100">
+            {receipt.buyer_company_name && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 shrink-0">Đơn vị / Công ty:</span>
+                <span className="font-extrabold text-indigo-900 text-right">
+                  {receipt.buyer_company_name}
+                </span>
+              </div>
+            )}
+            {receipt.buyer_tax_code && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 shrink-0">Mã số thuế (MST):</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {receipt.buyer_tax_code}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between gap-2">
               <span className="text-slate-500">Người nộp tiền:</span>
               <span className="font-bold text-slate-900">
                 {receipt.customer_name}
               </span>
             </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Số điện thoại:</span>
-              <span className="font-semibold text-slate-800">
-                {receipt.phone}
-              </span>
-            </div>
+            {receipt.phone && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Số điện thoại:</span>
+                <span className="font-semibold text-slate-800">
+                  {receipt.phone}
+                </span>
+              </div>
+            )}
+            {receipt.buyer_invoice_email && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 shrink-0">Email hóa đơn VAT:</span>
+                <span className="font-medium text-slate-800 text-right">
+                  {receipt.buyer_invoice_email}
+                </span>
+              </div>
+            )}
             {receipt.address && (
               <div className="flex justify-between gap-2">
                 <span className="text-slate-500 shrink-0">Địa chỉ:</span>
@@ -286,11 +340,31 @@ export function PublicReceiptView({
           )}
 
           {/* Mã VietQR khi chưa thanh toán */}
+          {!isPaid && !isVoid && isCompanyAccount && !activeBankAccount && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 text-center">
+              Phiếu thu Công ty đang chờ cấu hình <b>Số TK Ngân hàng Công ty</b>{" "}
+              (liên hệ Hotline <b>{settings.hotline}</b> để nhận thông tin chuyển
+              khoản công ty).
+            </div>
+          )}
+
           {vietQrUrl && (
-            <div className="rounded-2xl border-2 border-brand-200 bg-brand-50/40 p-4 space-y-3 text-center">
-              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-brand-800">
+            <div
+              className={`rounded-2xl border-2 p-4 space-y-3 text-center ${
+                isCompanyAccount
+                  ? "border-indigo-200 bg-indigo-50/40"
+                  : "border-brand-200 bg-brand-50/40"
+              }`}
+            >
+              <div
+                className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${
+                  isCompanyAccount ? "text-indigo-800" : "text-brand-800"
+                }`}
+              >
                 <QrCode className="w-4 h-4" />
-                Quét mã VietQR để chuyển khoản nhanh
+                {isCompanyAccount
+                  ? "Quét mã VietQR — Chuyển khoản Tài khoản Công ty (VAT)"
+                  : "Quét mã VietQR để chuyển khoản nhanh"}
               </div>
 
               <div className="flex justify-center">
@@ -303,18 +377,18 @@ export function PublicReceiptView({
               </div>
 
               <div className="text-xs text-slate-700 space-y-1.5 max-w-xs mx-auto text-left bg-white rounded-xl p-3 border border-slate-200">
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Ngân hàng:</span>
-                  <b>{getBankNameByBin(settings.bank_bin)}</b>
+                  <b className="text-right">{getBankNameByBin(activeBankBin)}</b>
                 </div>
-                <div className="flex justify-between items-center">
+                <div className="flex justify-between items-center gap-2">
                   <span className="text-slate-500">Số TK:</span>
                   <button
                     type="button"
-                    onClick={() => copyVal(settings.bank_account, "acc")}
+                    onClick={() => copyVal(activeBankAccount, "acc")}
                     className="inline-flex items-center gap-1 font-mono font-bold text-brand-700"
                   >
-                    {settings.bank_account}
+                    {activeBankAccount}
                     {copied === "acc" ? (
                       <Check className="w-3.5 h-3.5" />
                     ) : (
@@ -322,13 +396,17 @@ export function PublicReceiptView({
                     )}
                   </button>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Chủ TK:</span>
-                  <b className="text-right uppercase">
-                  {settings.bank_owner.toUpperCase()}
-                </b>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 shrink-0">Chủ TK:</span>
+                  <b className="text-right uppercase">{activeBankOwner}</b>
                 </div>
-                <div className="flex justify-between items-center">
+                {isCompanyAccount && settings.company_tax_code && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">MST bên thu:</span>
+                    <b className="font-mono">{settings.company_tax_code}</b>
+                  </div>
+                )}
+                <div className="flex justify-between items-center gap-2">
                   <span className="text-slate-500">Nội dung:</span>
                   <button
                     type="button"

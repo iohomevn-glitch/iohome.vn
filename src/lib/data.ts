@@ -23,6 +23,11 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   bank_bin: "970422",
   bank_account: "0909686899",
   bank_owner: "CONG TY TNHH GIAI PHAP IOHOME",
+  company_legal_name: "",
+  company_tax_code: "",
+  company_bank_bin: "970422",
+  company_bank_account: "",
+  company_bank_owner: "",
   shipping_carrier_default: "manual",
   updated_at: new Date().toISOString(),
 };

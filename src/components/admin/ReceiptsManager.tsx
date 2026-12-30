@@ -57,11 +57,15 @@ export function ReceiptsManager({
   const [copiedId, setCopiedId] = useState("");
   const [saving, setSaving] = useState(false);
 
-  // Form tạo phiếu thu lẻ (thu cọc / chốt Zalo)
+  // Form tạo phiếu thu lẻ (thu cọc / chốt Zalo / công ty VAT)
   const [customerName, setCustomerName] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"vietqr" | "cash">("vietqr");
+  const [accountType, setAccountType] = useState<"personal" | "company">("personal");
+  const [buyerCompanyName, setBuyerCompanyName] = useState("");
+  const [buyerTaxCode, setBuyerTaxCode] = useState("");
+  const [buyerInvoiceEmail, setBuyerInvoiceEmail] = useState("");
   const [note, setNote] = useState("");
   const [lineItems, setLineItems] = useState<ReceiptItem[]>([
     { name: "Đặt cọc / Thanh toán thiết bị Smarthome", qty: 1, unit_price: 500000 },
@@ -128,6 +132,13 @@ export function ReceiptsManager({
           items_json: validLines,
           total_amount: total,
           payment_method: paymentMethod,
+          account_type: accountType,
+          buyer_company_name:
+            accountType === "company" ? buyerCompanyName.trim() || null : null,
+          buyer_tax_code:
+            accountType === "company" ? buyerTaxCode.trim() || null : null,
+          buyer_invoice_email:
+            accountType === "company" ? buyerInvoiceEmail.trim() || null : null,
           status: "unpaid",
           note: note.trim() || null,
           created_by: currentProfile.id,
@@ -141,6 +152,10 @@ export function ReceiptsManager({
       setCustomerName("");
       setPhone("");
       setAddress("");
+      setAccountType("personal");
+      setBuyerCompanyName("");
+      setBuyerTaxCode("");
+      setBuyerInvoiceEmail("");
       setNote("");
     } catch (err) {
       alert(err instanceof Error ? err.message : "Lỗi tạo phiếu thu.");
@@ -211,10 +226,21 @@ export function ReceiptsManager({
                     >
                       {st.label}
                     </span>
+                    {r.account_type === "company" && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-100 text-indigo-800">
+                        TK Công ty (VAT)
+                      </span>
+                    )}
                   </div>
                   <div className="font-bold text-slate-900 mt-1">
                     {r.customer_name} • {r.phone}
                   </div>
+                  {(r.buyer_company_name || r.buyer_tax_code) && (
+                    <div className="text-xs font-semibold text-indigo-800">
+                      {r.buyer_company_name}
+                      {r.buyer_tax_code ? ` • MST: ${r.buyer_tax_code}` : ""}
+                    </div>
+                  )}
                   <div className="text-[11px] text-slate-500">
                     Tạo lúc: {formatDateTimeVN(r.created_at)}
                     {r.paid_at ? ` • Thu lúc: ${formatDateTimeVN(r.paid_at)}` : ""}
@@ -366,7 +392,23 @@ export function ReceiptsManager({
       </div>
 
       {/* Modal bật VietQR thu tiền ngay tại hiện trường */}
-      {qrModal && (
+      {qrModal && (() => {
+        const isCompanyRec = qrModal.account_type === "company";
+        const activeBin = isCompanyRec
+          ? settings.company_bank_bin || settings.bank_bin
+          : settings.bank_bin;
+        const activeAcc = isCompanyRec
+          ? settings.company_bank_account || ""
+          : settings.bank_account;
+        const activeOwner = isCompanyRec
+          ? (
+              settings.company_bank_owner ||
+              settings.company_legal_name ||
+              ""
+            ).toUpperCase()
+          : settings.bank_owner.toUpperCase();
+
+        return (
         <div
           className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
           onClick={() => setQrModal(null)}
@@ -376,8 +418,15 @@ export function ReceiptsManager({
             className="bg-white rounded-3xl w-full max-w-sm p-5 text-center space-y-3 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <div className="font-mono font-extrabold text-brand-700">
-                {qrModal.receipt_code}
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono font-extrabold text-brand-700">
+                  {qrModal.receipt_code}
+                </span>
+                {isCompanyRec && (
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">
+                    TK Công ty
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -390,29 +439,37 @@ export function ReceiptsManager({
             <div className="text-2xl font-black text-red-600">
               {formatVnd(qrModal.total_amount)}
             </div>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={buildVietQrUrl({
-                bankBin: settings.bank_bin,
-                accountNo: settings.bank_account,
-                accountName: settings.bank_owner,
-                amount: Number(qrModal.total_amount),
-                addInfo: qrModal.receipt_code,
-              })}
-              alt="VietQR"
-              className="w-64 mx-auto rounded-2xl border border-slate-200"
-            />
-            <div className="text-xs text-slate-600">
-              {getBankNameByBin(settings.bank_bin)} •{" "}
-              <b className="font-mono">{settings.bank_account}</b>
-              <br />
-              <span className="font-semibold uppercase">
-                {settings.bank_owner.toUpperCase()}
-              </span>
-            </div>
+            {activeAcc ? (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={buildVietQrUrl({
+                    bankBin: activeBin,
+                    accountNo: activeAcc,
+                    accountName: activeOwner,
+                    amount: Number(qrModal.total_amount),
+                    addInfo: qrModal.receipt_code,
+                  })}
+                  alt="VietQR"
+                  className="w-64 mx-auto rounded-2xl border border-slate-200"
+                />
+                <div className="text-xs text-slate-600">
+                  {getBankNameByBin(activeBin)} •{" "}
+                  <b className="font-mono">{activeAcc}</b>
+                  <br />
+                  <span className="font-semibold uppercase">{activeOwner}</span>
+                </div>
+              </>
+            ) : (
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                Chưa cấu hình <b>Số TK Ngân hàng Công ty</b> tại{" "}
+                <code>/admin/settings</code> nên chưa tạo được mã VietQR Công ty.
+              </div>
+            )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Modal Soft-Void Phiếu thu (bắt buộc nhập lý do) */}
       {voidModal && isAdmin && (
@@ -476,6 +533,61 @@ export function ReceiptsManager({
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {/* Chọn TK Cá nhân hay TK Công ty (VAT) */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAccountType("personal")}
+                className={`py-2 px-2.5 rounded-xl border text-xs font-extrabold transition ${
+                  accountType === "personal"
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                TK Cá nhân (Không VAT)
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccountType("company")}
+                className={`py-2 px-2.5 rounded-xl border text-xs font-extrabold transition ${
+                  accountType === "company"
+                    ? "bg-indigo-600 text-white border-indigo-600"
+                    : "bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                }`}
+              >
+                TK Công ty (Xuất VAT)
+              </button>
+            </div>
+
+            {accountType === "company" && (
+              <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                <div className="text-xs font-bold text-indigo-900">
+                  Thông tin Công ty khách hàng (bên mua — tùy chọn)
+                </div>
+                <input
+                  placeholder="Tên Công ty khách hàng (VD: CÔNG TY TNHH ABC)"
+                  value={buyerCompanyName}
+                  onChange={(e) => setBuyerCompanyName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    placeholder="Mã số thuế (MST)"
+                    value={buyerTaxCode}
+                    onChange={(e) => setBuyerTaxCode(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-mono"
+                  />
+                  <input
+                    type="email"
+                    placeholder="Email nhận hóa đơn VAT"
+                    value={buyerInvoiceEmail}
+                    onChange={(e) => setBuyerInvoiceEmail(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <input

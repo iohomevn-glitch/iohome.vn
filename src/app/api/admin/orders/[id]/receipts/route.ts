@@ -21,6 +21,10 @@ export async function POST(
     const body = await request.json();
     const amount = Math.round(Number(body.amount) || 0);
     const paymentMethod = body.payment_method === "cash" ? "cash" : "vietqr";
+    const accountType = body.account_type === "company" ? "company" : "personal";
+    const buyerCompanyName = String(body.buyer_company_name || "").trim() || null;
+    const buyerTaxCode = String(body.buyer_tax_code || "").trim() || null;
+    const buyerInvoiceEmail = String(body.buyer_invoice_email || "").trim() || null;
     const markPaidNow = Boolean(body.mark_paid_now);
     const customNote = String(body.note || "").trim();
 
@@ -154,13 +158,17 @@ export async function POST(
         items_json: itemsJson,
         total_amount: amount,
         payment_method: paymentMethod,
+        account_type: accountType,
+        buyer_company_name: buyerCompanyName,
+        buyer_tax_code: buyerTaxCode,
+        buyer_invoice_email: buyerInvoiceEmail,
         status: markPaidNow ? "paid" : "unpaid",
         paid_at: markPaidNow ? nowIso : null,
         note: finalNote,
         created_by: admin.userId,
       })
       .select(
-        "id, receipt_code, order_id, total_amount, payment_method, status, paid_at, note, public_token, created_at"
+        "id, receipt_code, order_id, total_amount, payment_method, account_type, buyer_company_name, buyer_tax_code, buyer_invoice_email, status, paid_at, note, public_token, created_at"
       )
       .single();
 

@@ -166,6 +166,12 @@ export function ReportsManager({
     const paidCash = paidReceipts
       .filter((r) => r.payment_method === "cash")
       .reduce((sum, r) => sum + Number(r.total_amount || 0), 0);
+    const paidCompanyAccount = paidReceipts
+      .filter((r) => r.account_type === "company")
+      .reduce((sum, r) => sum + Number(r.total_amount || 0), 0);
+    const paidPersonalAccount = paidReceipts
+      .filter((r) => r.account_type !== "company")
+      .reduce((sum, r) => sum + Number(r.total_amount || 0), 0);
 
     // Phiếu thu lẻ / dịch vụ (không gắn đơn hàng) để tránh cộng trùng với doanh thu đơn hàng
     const standalonePaidReceipts = paidReceipts
@@ -279,6 +285,8 @@ export function ReportsManager({
       paidReceiptsTotal,
       paidVietQr,
       paidCash,
+      paidCompanyAccount,
+      paidPersonalAccount,
       standalonePaidReceipts,
       netTotalRevenue,
       unpaidReceivables,
@@ -326,6 +334,14 @@ export function ReportsManager({
         {
           "Chỉ tiêu": "  • Trong đó: Phiếu thu lẻ / dịch vụ (không trùng đơn)",
           "Giá trị": report.standalonePaidReceipts,
+        },
+        {
+          "Chỉ tiêu": "  • Thu vào TK Công ty (VAT)",
+          "Giá trị": report.paidCompanyAccount,
+        },
+        {
+          "Chỉ tiêu": "  • Thu vào TK Cá nhân (Không VAT)",
+          "Giá trị": report.paidPersonalAccount,
         },
         {
           "Chỉ tiêu": "  • Thu qua VietQR",
@@ -382,12 +398,16 @@ export function ReportsManager({
       );
       XLSX.utils.book_append_sheet(wb, wsOrders, "Chi_Tiet_Don_Hang");
 
-      // Sheet 3: Chi tiết phiếu thu
+      // Sheet 3: Chi tiết phiếu thu (phân tách TK Công ty / TK Cá nhân)
       const receiptRows = report.receiptsInRange.map((r) => ({
         "Mã phiếu thu": r.receipt_code,
         "Ngày thu / tạo": formatDateTimeVN(r.paid_at || r.created_at),
         "Khách hàng": r.customer_name,
+        "Công ty khách": r.buyer_company_name || "",
+        "MST khách": r.buyer_tax_code || "",
         "SĐT": r.phone,
+        "Tài khoản nhận":
+          r.account_type === "company" ? "TK Công ty (VAT)" : "TK Cá nhân",
         "Nguồn": r.order_id ? "Từ đơn hàng" : r.ticket_id ? "Phiếu dịch vụ" : "Thu lẻ / Cọc",
         "Hình thức": r.payment_method === "vietqr" ? "VietQR" : "Tiền mặt",
         "Trạng thái": r.status,
@@ -523,13 +543,19 @@ export function ReportsManager({
           <div className="text-xl sm:text-2xl font-black text-indigo-700">
             {formatVnd(report.paidReceiptsTotal)}
           </div>
-          <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-2">
+          <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-2 gap-y-0.5">
             <span className="inline-flex items-center gap-0.5">
               <QrCode className="w-3 h-3" /> QR: {formatVnd(report.paidVietQr)}
             </span>
             <span className="inline-flex items-center gap-0.5">
               <Banknote className="w-3 h-3" /> TM: {formatVnd(report.paidCash)}
             </span>
+          </div>
+          <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-2 pt-0.5 border-t border-slate-100">
+            <span className="text-indigo-700 font-semibold">
+              Cty: {formatVnd(report.paidCompanyAccount)}
+            </span>
+            <span>Cá nhân: {formatVnd(report.paidPersonalAccount)}</span>
           </div>
         </div>
 

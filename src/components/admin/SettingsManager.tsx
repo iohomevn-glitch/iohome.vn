@@ -1,7 +1,17 @@
 "use client";
 
 import React, { useState } from "react";
-import { Eye, EyeOff, KeyRound, Mail, QrCode, Save, Send, Truck } from "lucide-react";
+import {
+  Building2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Mail,
+  QrCode,
+  Save,
+  Send,
+  Truck,
+} from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Settings } from "@/types/database";
 import { buildVietQrUrl, VIETNAM_BANKS } from "@/lib/vietqr";
@@ -44,6 +54,11 @@ export function SettingsManager({
           bank_bin: form.bank_bin.trim(),
           bank_account: form.bank_account.trim(),
           bank_owner: form.bank_owner.trim().toUpperCase(),
+          company_legal_name: (form.company_legal_name || "").trim(),
+          company_tax_code: (form.company_tax_code || "").trim(),
+          company_bank_bin: (form.company_bank_bin || form.bank_bin || "970422").trim(),
+          company_bank_account: (form.company_bank_account || "").trim(),
+          company_bank_owner: (form.company_bank_owner || "").trim().toUpperCase(),
           telegram_bot_token: form.telegram_bot_token?.trim() || null,
           telegram_chat_id: form.telegram_chat_id?.trim() || null,
           shipping_carrier_default: form.shipping_carrier_default || "manual",
@@ -78,6 +93,16 @@ export function SettingsManager({
         accountName: form.bank_owner,
         amount: 100000,
         addInfo: "IOHOME TEST",
+      })
+    : null;
+
+  const previewCompanyQr = form.company_bank_account?.trim()
+    ? buildVietQrUrl({
+        bankBin: form.company_bank_bin || "970422",
+        accountNo: form.company_bank_account.trim(),
+        accountName: (form.company_bank_owner || form.company_legal_name || "").toUpperCase(),
+        amount: 100000,
+        addInfo: "IOHOME VAT TEST",
       })
     : null;
 
@@ -138,7 +163,7 @@ export function SettingsManager({
         <div className="md:col-span-8 space-y-3">
           <h2 className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5">
             <QrCode className="w-4 h-4 text-brand-600" />
-            2. Ngân hàng nhận tiền VietQR động (img.vietqr.io)
+            2A. Tài khoản Cá nhân / Mặc định (VietQR không VAT)
           </h2>
           <div>
             <label className="text-xs font-bold text-slate-600">
@@ -195,9 +220,121 @@ export function SettingsManager({
                 className="w-40 mx-auto rounded-xl border border-slate-200"
               />
               <div className="text-[11px] text-slate-400 mt-1">
-                Xem trước QR 100.000₫
+                Xem trước QR Cá nhân 100.000₫
               </div>
             </>
+          )}
+        </div>
+      </div>
+
+      {/* Tài khoản Ngân hàng Công ty (VAT / B2B) */}
+      <div className="bg-white rounded-2xl border border-indigo-200 p-5 shadow-card grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+        <div className="md:col-span-8 space-y-3">
+          <div>
+            <h2 className="font-extrabold text-indigo-900 text-sm flex items-center gap-1.5">
+              <Building2 className="w-4 h-4 text-indigo-600" />
+              2B. Tài khoản Ngân hàng Công ty (Phiếu thu Công ty / Có xuất VAT)
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Khi tạo phiếu thu chọn <b>TK Công ty (VAT)</b>, hệ thống tự động
+              đổi mã VietQR & thông tin thụ hưởng sang tài khoản này.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className="text-xs font-bold text-slate-600">
+                Tên pháp nhân Công ty (hiển thị trên phiếu thu)
+              </label>
+              <input
+                value={form.company_legal_name || ""}
+                onChange={(e) =>
+                  setForm({ ...form, company_legal_name: e.target.value })
+                }
+                placeholder="VD: CÔNG TY TNHH IOHOME VIỆT NAM"
+                className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-600">
+                Mã số thuế (MST)
+              </label>
+              <input
+                value={form.company_tax_code || ""}
+                onChange={(e) =>
+                  setForm({ ...form, company_tax_code: e.target.value })
+                }
+                placeholder="03xxxxxxxx"
+                className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="text-xs font-bold text-slate-600">
+              Ngân hàng Công ty (Mã BIN)
+            </label>
+            <select
+              value={form.company_bank_bin || "970422"}
+              onChange={(e) =>
+                setForm({ ...form, company_bank_bin: e.target.value })
+              }
+              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+            >
+              {VIETNAM_BANKS.map((b) => (
+                <option key={b.bin} value={b.bin}>
+                  {b.name} — {b.bin}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-bold text-slate-600">
+                Số tài khoản Công ty
+              </label>
+              <input
+                value={form.company_bank_account || ""}
+                onChange={(e) =>
+                  setForm({ ...form, company_bank_account: e.target.value })
+                }
+                placeholder="Nhập STK Công ty..."
+                className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-600">
+                Tên Chủ TK Công ty (IN HOA, không dấu)
+              </label>
+              <input
+                value={form.company_bank_owner || ""}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    company_bank_owner: e.target.value.toUpperCase(),
+                  })
+                }
+                placeholder="CONG TY TNHH IOHOME VIET NAM"
+                className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm uppercase"
+              />
+            </div>
+          </div>
+        </div>
+        <div className="md:col-span-4 text-center">
+          {previewCompanyQr ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={previewCompanyQr}
+                alt="Xem trước VietQR Công ty"
+                className="w-40 mx-auto rounded-xl border border-indigo-200"
+              />
+              <div className="text-[11px] text-indigo-600 font-semibold mt-1">
+                Xem trước QR Công ty 100.000₫
+              </div>
+            </>
+          ) : (
+            <div className="p-4 rounded-xl bg-indigo-50/50 border border-dashed border-indigo-200 text-xs text-slate-500">
+              Điền Số TK Công ty để xem trước mã VietQR Công ty
+            </div>
           )}
         </div>
       </div>
