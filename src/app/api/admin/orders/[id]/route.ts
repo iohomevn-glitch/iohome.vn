@@ -53,7 +53,7 @@ export async function PATCH(
           variant_name: String(it.variant_name || "").trim() || null,
           quantity: Math.max(1, Number(it.quantity) || 1),
           unit_price: Math.max(0, Number(it.unit_price) || 0),
-          is_addon: true,
+          is_addon: false,
         }))
         .filter((it) => it.product_name.length > 0);
 
@@ -102,6 +102,159 @@ export async function PATCH(
       return NextResponse.json({
         order: { ...updated, items: allItems || [] },
         message: `Đã thêm ${validNew.length} sản phẩm/phụ kiện vào đơn ${order.order_code}!`,
+      });
+    }
+
+    // Chỉnh sửa danh sách sản phẩm, số lượng, đơn giá, phí ship, giảm giá & thông tin đơn hàng (Chỉ Admin)
+    if (body.action === "update_order") {
+      if (order.status === "void") {
+        return NextResponse.json(
+          { error: "Đơn hàng đã bị void, không thể chỉnh sửa." },
+          { status: 400 }
+        );
+      }
+
+      const rawItems: {
+        id?: string;
+        product_id?: string | null;
+        product_name?: string;
+        variant_name?: string | null;
+        quantity?: number | string;
+        unit_price?: number | string;
+        is_addon?: boolean;
+      }[] = Array.isArray(body.items) ? body.items : [];
+
+      const validItems = rawItems
+        .map((it) => ({
+          id: it.id ? String(it.id) : undefined,
+          order_id: order.id,
+          product_id: it.product_id ? String(it.product_id) : null,
+          variant_id: null,
+          product_name: String(it.product_name || "").trim(),
+          variant_name: String(it.variant_name || "").trim() || null,
+          quantity: Math.max(1, Number(it.quantity) || 1),
+          unit_price: Math.max(0, Number(it.unit_price) || 0),
+          is_addon: Boolean(it.is_addon),
+        }))
+        .filter((it) => it.product_name.length > 0);
+
+      if (validItems.length === 0) {
+        return NextResponse.json(
+          { error: "Đơn hàng cần có ít nhất 1 sản phẩm / phụ kiện." },
+          { status: 400 }
+        );
+      }
+
+      const existingIds = new Set<string>(
+        (Array.isArray(order.items) ? order.items : []).map(
+          (x: { id: string }) => String(x.id)
+        )
+      );
+      const keptIds = new Set(
+        validItems
+          .map((x) => x.id)
+          .filter((itemId): itemId is string => Boolean(itemId && existingIds.has(itemId)))
+      );
+
+      // Xóa các dòng item đã bị Admin bỏ khỏi đơn (chỉ order_items của đơn này, không bao giờ xóa đơn)
+      const idsToRemove = Array.from(existingIds).filter((eid) => !keptIds.has(eid));
+      if (idsToRemove.length > 0) {
+        const { error: delErr } = await supabase
+          .from("order_items")
+          .delete()
+          .eq("order_id", order.id)
+          .in("id", idsToRemove);
+        if (delErr) {
+          return NextResponse.json({ error: delErr.message }, { status: 400 });
+        }
+      }
+
+      // Cập nhật các dòng cũ & chèn các dòng mới
+      for (const item of validItems) {
+        if (item.id && keptIds.has(item.id)) {
+          const { error: uErr } = await supabase
+            .from("order_items")
+            .update({
+              product_id: item.product_id,
+              product_name: item.product_name,
+              variant_name: item.variant_name,
+              quantity: item.quantity,
+              unit_price: item.unit_price,
+            })
+            .eq("id", item.id)
+            .eq("order_id", order.id);
+          if (uErr) {
+            return NextResponse.json({ error: uErr.message }, { status: 400 });
+          }
+        } else {
+          const { error: iErr } = await supabase.from("order_items").insert({
+            order_id: order.id,
+            product_id: item.product_id,
+            variant_id: null,
+            product_name: item.product_name,
+            variant_name: item.variant_name,
+            quantity: item.quantity,
+            unit_price: item.unit_price,
+            is_addon: false,
+          });
+          if (iErr) {
+            return NextResponse.json({ error: iErr.message }, { status: 400 });
+          }
+        }
+      }
+
+      const { data: allItems } = await supabase
+        .from("order_items")
+        .select("*")
+        .eq("order_id", order.id);
+
+      const newSubtotal = (allItems || []).reduce(
+        (sum, it) => sum + Number(it.unit_price || 0) * Number(it.quantity || 1),
+        0
+      );
+      const nextShipping =
+        body.shipping_fee !== undefined && body.shipping_fee !== ""
+          ? Math.max(0, Number(body.shipping_fee) || 0)
+          : Number(order.shipping_fee || 0);
+      const nextDiscount =
+        body.discount_amount !== undefined && body.discount_amount !== ""
+          ? Math.max(0, Number(body.discount_amount) || 0)
+          : Number(order.discount_amount || 0);
+      const newTotal = Math.max(0, newSubtotal - nextDiscount + nextShipping);
+
+      const orderPatch: Record<string, unknown> = {
+        subtotal: newSubtotal,
+        shipping_fee: nextShipping,
+        discount_amount: nextDiscount,
+        total_amount: newTotal,
+      };
+      if (typeof body.customer_name === "string" && body.customer_name.trim()) {
+        orderPatch.customer_name = body.customer_name.trim();
+      }
+      if (typeof body.phone === "string" && body.phone.trim()) {
+        orderPatch.phone = body.phone.trim().replace(/[^\d+]/g, "");
+      }
+      if (typeof body.address_detail === "string") {
+        orderPatch.address_detail = body.address_detail.trim();
+      }
+      if (typeof body.note === "string") {
+        orderPatch.note = body.note.trim() || null;
+      }
+
+      const { data: updated, error: updErr } = await supabase
+        .from("orders")
+        .update(orderPatch)
+        .eq("id", order.id)
+        .select("*")
+        .single();
+
+      if (updErr) {
+        return NextResponse.json({ error: updErr.message }, { status: 400 });
+      }
+
+      return NextResponse.json({
+        order: { ...updated, items: allItems || [] },
+        message: `Đã cập nhật giá & danh sách sản phẩm cho đơn ${order.order_code}!`,
       });
     }
 
