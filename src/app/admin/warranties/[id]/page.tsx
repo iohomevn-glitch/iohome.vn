@@ -25,12 +25,15 @@ import {
 } from "@/lib/warranty-service";
 import { calculateWarrantyRemaining } from "@/lib/warranty";
 import { parseIohomeSerialSpecs } from "@/lib/uid-cipher";
+import { resolveDeviceHardwareProfile } from "@/lib/hardware-specs";
 import { formatDateTimeVN, formatDateVN, formatVnd } from "@/lib/format";
+import { WarrantyHardwareOverrideEditor } from "@/components/admin/WarrantyHardwareOverrideEditor";
 import type {
   DeviceWarranty,
   Order,
   Receipt,
   ServiceTicket,
+  UidSkuCatalogItem,
   WarrantyBrand,
 } from "@/types/database";
 
@@ -246,7 +249,42 @@ export default async function AdminWarrantyDetailPage({
   const serialSpecs = isAdmin
     ? parseIohomeSerialSpecs(warranty.decoded_serial || warranty.uid)
     : null;
+  const effectiveSerialSku =
+    (warranty.serial_sku || serialSpecs?.serialSku || "").trim().toUpperCase() ||
+    null;
+
+  type SkuHardwareCatalogSlice = Pick<
+    UidSkuCatalogItem,
+    | "serial_sku"
+    | "default_mainboard"
+    | "default_lens"
+    | "default_shell_material"
+    | "hardware_batches_json"
+  >;
+  let skuCatalogRow: SkuHardwareCatalogSlice | null = null;
+  if (isAdmin && effectiveSerialSku) {
+    const { data: catRow } = await supabase
+      .from("uid_sku_catalog")
+      .select(
+        "serial_sku, default_mainboard, default_lens, default_shell_material, hardware_batches_json"
+      )
+      .eq("serial_sku", effectiveSerialSku)
+      .maybeSingle();
+    if (catRow) {
+      skuCatalogRow = catRow as SkuHardwareCatalogSlice;
+    }
+  }
+
+  const hardwareProfile = isAdmin
+    ? resolveDeviceHardwareProfile({
+        serialSpecs,
+        catalog: skuCatalogRow,
+        warranty,
+      })
+    : null;
+
   const shellMaterialHint = (() => {
+    if (hardwareProfile?.shellMaterial) return hardwareProfile.shellMaterial;
     const txt = `${warranty.product_name} ${prodMeta?.product_description || ""}`.toLowerCase();
     if (txt.includes("kim loại") || txt.includes("sắt sơn") || txt.includes("nhôm")) {
       return "Vỏ kim loại";
@@ -420,105 +458,191 @@ export default async function AdminWarrantyDetailPage({
           </div>
         </div>
 
-        {/* Thông số xuất xưởng & phần cứng giải mã từ Serial (CHỈ ADMIN) */}
-        {isAdmin && serialSpecs && (
+        {/* Thông số xuất xưởng & phần cứng giải mã từ Serial + Giai đoạn Mainboard/Ống kính (CHỈ ADMIN) */}
+        {isAdmin && (serialSpecs || hardwareProfile) && (
           <div className="p-3.5 rounded-2xl bg-slate-900 text-slate-100 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-extrabold text-cyan-300 flex items-center gap-1.5">
                 <Cpu className="w-4 h-4" />
-                Thông số xuất xưởng & phần cứng (Giải mã Serial — Chỉ Admin)
+                Thông số xuất xưởng &amp; phần cứng (Chỉ Admin)
               </div>
               <span className="text-[11px] font-mono text-slate-400">
                 UID máy: <b className="text-white">{warranty.uid}</b>
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-[11px] text-slate-400">Ngày xuất xưởng</div>
-                <div className="font-extrabold text-amber-300 mt-0.5">
-                  {serialSpecs.manufactureDateFormatted}
-                </div>
-                <div className="text-[10px] text-slate-400 font-mono">
-                  Mã {serialSpecs.manufactureCode} • Máy #{serialSpecs.sequenceNo}
-                </div>
-              </div>
+            {serialSpecs && (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                    <div className="text-[11px] text-slate-400">Ngày xuất xưởng</div>
+                    <div className="font-extrabold text-amber-300 mt-0.5">
+                      {serialSpecs.manufactureDateFormatted}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-mono">
+                      Mã {serialSpecs.manufactureCode} • Máy #{serialSpecs.sequenceNo}
+                    </div>
+                  </div>
 
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-[11px] text-slate-400">Loại thiết bị</div>
-                <div className="font-extrabold text-white mt-0.5">
-                  {serialSpecs.loaiLabel}
-                </div>
-                <div className="text-[10px] text-slate-400 font-mono">
-                  {serialSpecs.nhomLabel} ({serialSpecs.nhomCode}-{serialSpecs.loaiCode}-{serialSpecs.spCode})
-                </div>
-              </div>
+                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                    <div className="text-[11px] text-slate-400">Loại thiết bị</div>
+                    <div className="font-extrabold text-white mt-0.5">
+                      {serialSpecs.loaiLabel}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-mono">
+                      {serialSpecs.nhomLabel} ({serialSpecs.nhomCode}-{serialSpecs.loaiCode}-{serialSpecs.spCode})
+                    </div>
+                  </div>
 
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-[11px] text-slate-400">Kiểu lắp & Nguồn</div>
-                <div className="font-extrabold text-white mt-0.5">
-                  {serialSpecs.isRotate360 ? "Xoay 360°" : "Cố định"} •{" "}
-                  {serialSpecs.powerVoltage}
-                </div>
-                <div className="text-[10px] text-slate-400">
-                  {serialSpecs.hasPoe ? "Có cấp nguồn PoE" : "Không PoE"}
-                </div>
-              </div>
+                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                    <div className="text-[11px] text-slate-400">Kiểu lắp &amp; Nguồn</div>
+                    <div className="font-extrabold text-white mt-0.5">
+                      {serialSpecs.isRotate360 ? "Xoay 360°" : "Cố định"} •{" "}
+                      {serialSpecs.powerVoltage}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {serialSpecs.hasPoe ? "Có cấp nguồn PoE" : "Không PoE"}
+                    </div>
+                  </div>
 
-              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-[11px] text-slate-400">Vỏ & Tính năng</div>
-                <div className="font-extrabold text-white mt-0.5">
-                  {serialSpecs.shellCode
-                    ? `Vỏ ${serialSpecs.shellCode}${
-                        shellMaterialHint ? ` (${shellMaterialHint})` : ""
-                      }`
-                    : shellMaterialHint || "Chưa gán mã vỏ"}
+                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                    <div className="text-[11px] text-slate-400">Vỏ &amp; Tính năng</div>
+                    <div className="font-extrabold text-white mt-0.5">
+                      {serialSpecs.shellCode
+                        ? `Vỏ ${serialSpecs.shellCode}${
+                            shellMaterialHint ? ` (${shellMaterialHint})` : ""
+                          }`
+                        : shellMaterialHint || "Chưa gán mã vỏ"}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {serialSpecs.hasDualLight ? "Dual Light" : "Không Dual Light"} •{" "}
+                      {serialSpecs.hasOnvif ? "ONVIF" : "Không ONVIF"}
+                    </div>
+                  </div>
                 </div>
-                <div className="text-[10px] text-slate-400">
-                  {serialSpecs.hasDualLight ? "Dual Light" : "Không Dual Light"} •{" "}
-                  {serialSpecs.hasOnvif ? "ONVIF" : "Không ONVIF"}
-                </div>
-              </div>
-            </div>
 
-            <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px] font-bold">
-              <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200">
-                {serialSpecs.loaiLabel}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-white/10 text-white">
-                {serialSpecs.isRotate360 ? "Xoay 360°" : "Cố định"}
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full ${
-                  serialSpecs.hasPoe
-                    ? "bg-emerald-500/25 text-emerald-200"
-                    : "bg-white/10 text-slate-300"
-                }`}
-              >
-                {serialSpecs.hasPoe ? "✓ Có PoE" : "Không PoE"}
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full ${
-                  serialSpecs.hasDualLight
-                    ? "bg-amber-500/25 text-amber-200"
-                    : "bg-white/10 text-slate-300"
-                }`}
-              >
-                {serialSpecs.hasDualLight ? "✓ Dual Light" : "Không Dual Light"}
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full ${
-                  serialSpecs.hasOnvif
-                    ? "bg-sky-500/25 text-sky-200"
-                    : "bg-white/10 text-slate-300"
-                }`}
-              >
-                {serialSpecs.hasOnvif ? "✓ ONVIF" : "Không ONVIF"}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-white/10 text-white">
-                Nguồn {serialSpecs.powerVoltage}
-              </span>
-            </div>
+                <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px] font-bold">
+                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200">
+                    {serialSpecs.loaiLabel}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-white">
+                    {serialSpecs.isRotate360 ? "Xoay 360°" : "Cố định"}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full ${
+                      serialSpecs.hasPoe
+                        ? "bg-emerald-500/25 text-emerald-200"
+                        : "bg-white/10 text-slate-300"
+                    }`}
+                  >
+                    {serialSpecs.hasPoe ? "✓ Có PoE" : "Không PoE"}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full ${
+                      serialSpecs.hasDualLight
+                        ? "bg-amber-500/25 text-amber-200"
+                        : "bg-white/10 text-slate-300"
+                    }`}
+                  >
+                    {serialSpecs.hasDualLight ? "✓ Dual Light" : "Không Dual Light"}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full ${
+                      serialSpecs.hasOnvif
+                        ? "bg-sky-500/25 text-sky-200"
+                        : "bg-white/10 text-slate-300"
+                    }`}
+                  >
+                    {serialSpecs.hasOnvif ? "✓ ONVIF" : "Không ONVIF"}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-white">
+                    Nguồn {serialSpecs.powerVoltage}
+                  </span>
+                </div>
+              </>
+            )}
+
+            {/* Mainboard & Ống kính (tự khớp theo giai đoạn xuất xưởng của SKU hoặc ghi đè riêng từng máy) */}
+            {hardwareProfile && (
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-bold text-slate-300">
+                    Linh kiện phần cứng (Mainboard &amp; Ống kính)
+                  </span>
+                  {hardwareProfile.source === "device_override" ? (
+                    <span className="px-2 py-0.5 rounded-full bg-fuchsia-500/25 text-fuchsia-200 font-bold">
+                      Ghi đè riêng máy này
+                    </span>
+                  ) : hardwareProfile.source === "sku_batch" ? (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 font-bold">
+                      Khớp đợt:{" "}
+                      {hardwareProfile.matchedBatchLabel ||
+                        hardwareProfile.matchedBatchPeriod}
+                    </span>
+                  ) : hardwareProfile.source === "sku_default" ? (
+                    <span className="px-2 py-0.5 rounded-full bg-white/10 text-slate-300 font-semibold">
+                      Chuẩn mặc định SKU
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">
+                      Chưa khai báo trong Danh mục SKU Tem
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                    <div className="text-[11px] text-slate-400">Mainboard</div>
+                    <div className="font-extrabold text-cyan-200 mt-0.5">
+                      {hardwareProfile.mainboard || "Chưa khai báo"}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                    <div className="text-[11px] text-slate-400">Ống kính</div>
+                    <div className="font-extrabold text-white mt-0.5">
+                      {hardwareProfile.lens || "Chưa khai báo"}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                    <div className="text-[11px] text-slate-400">Chất liệu vỏ</div>
+                    <div className="font-extrabold text-white mt-0.5">
+                      {shellMaterialHint || "Chưa khai báo"}
+                    </div>
+                  </div>
+                </div>
+
+                {(hardwareProfile.matchedBatchPeriod ||
+                  hardwareProfile.hardwareNote) && (
+                  <div className="text-[11px] text-slate-300 space-y-0.5">
+                    {hardwareProfile.matchedBatchPeriod && (
+                      <div>
+                        Giai đoạn áp dụng:{" "}
+                        <b className="text-amber-300">
+                          {hardwareProfile.matchedBatchPeriod}
+                        </b>
+                      </div>
+                    )}
+                    {hardwareProfile.hardwareNote && (
+                      <div>
+                        Ghi chú phần cứng:{" "}
+                        <span className="text-slate-200">
+                          {hardwareProfile.hardwareNote}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <WarrantyHardwareOverrideEditor
+                  warrantyId={warranty.id}
+                  initialMainboard={warranty.hardware_mainboard || null}
+                  initialLens={warranty.hardware_lens || null}
+                  initialShellMaterial={warranty.hardware_shell_material || null}
+                  initialNote={warranty.hardware_note || null}
+                  hasOverride={hardwareProfile.source === "device_override"}
+                />
+              </div>
+            )}
           </div>
         )}
 

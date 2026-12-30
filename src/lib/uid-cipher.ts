@@ -418,6 +418,7 @@ export interface DecodedCameraSpecs {
   manufactureCode: string; // VD: D359
   manufactureYear: number;
   manufactureJulianDay: number;
+  manufactureDateIso: string; // YYYY-MM-DD
   manufactureDateFormatted: string; // DD/MM/YYYY
 }
 
@@ -507,6 +508,7 @@ export function parseIohomeSerialSpecs(
     manufactureCode: `${yearLetter}${tail6.slice(3, 6)}`,
     manufactureYear,
     manufactureJulianDay: julianDay,
+    manufactureDateIso: `${yyyy}-${mm}-${dd}`,
     manufactureDateFormatted: `${dd}/${mm}/${yyyy}`,
   };
 }

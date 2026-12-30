@@ -158,6 +158,66 @@ export async function PATCH(
       });
     }
 
+    // Action 3: Cập nhật ghi đè thông số phần cứng riêng cho máy này (VD sửa bảo hành thay main/ống kính)
+    if (body.action === "update_hardware") {
+      const nextMainboard =
+        String(body.hardware_mainboard || "").trim().slice(0, 160) || null;
+      const nextLens =
+        String(body.hardware_lens || "").trim().slice(0, 120) || null;
+      const nextShell =
+        String(body.hardware_shell_material || "").trim().slice(0, 120) || null;
+      const nextHwNote =
+        String(body.hardware_note || "").trim().slice(0, 300) || null;
+
+      const summaryParts = [
+        nextMainboard ? `Main: ${nextMainboard}` : null,
+        nextLens ? `Ống kính: ${nextLens}` : null,
+        nextShell ? `Vỏ: ${nextShell}` : null,
+      ].filter(Boolean);
+
+      const auditNote =
+        summaryParts.length > 0
+          ? `[Admin ${admin.profile.full_name} cập nhật phần cứng riêng ${formatDateVN(
+              now.toISOString()
+            )}: ${summaryParts.join(" • ")}${nextHwNote ? ` (${nextHwNote})` : ""}]`
+          : `[Admin ${admin.profile.full_name} đặt lại phần cứng theo chuẩn SKU/đợt build ngày ${formatDateVN(
+              now.toISOString()
+            )}]`;
+
+      const mergedNote = existing.note
+        ? `${existing.note} | ${auditNote}`
+        : auditNote;
+
+      const { data: updated, error: updErr } = await supabase
+        .from("device_warranties")
+        .update({
+          hardware_mainboard: nextMainboard,
+          hardware_lens: nextLens,
+          hardware_shell_material: nextShell,
+          hardware_note: nextHwNote,
+          note: mergedNote,
+        })
+        .eq("id", id)
+        .select("*")
+        .single();
+
+      if (updErr || !updated) {
+        return NextResponse.json(
+          { error: updErr?.message || "Không thể lưu thông số phần cứng." },
+          { status: 400 }
+        );
+      }
+
+      return NextResponse.json({
+        ok: true,
+        warranty: updated,
+        message:
+          summaryParts.length > 0
+            ? "Đã lưu thông số phần cứng riêng cho máy này!"
+            : "Đã xóa ghi đè — máy đang tự động dùng theo cấu hình SKU/đợt xuất xưởng.",
+      });
+    }
+
     const activatedDate =
       parseVnDate(body.activated_at) || new Date(existing.activated_at);
     const months = Math.max(

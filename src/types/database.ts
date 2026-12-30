@@ -180,6 +180,18 @@ export interface Voucher {
 
 export type WarrantyBrand = "iohome" | "aivision" | "sefort";
 
+export interface SkuHardwareBatch {
+  id: string;
+  label?: string | null;
+  mfg_code?: string | null;
+  from_date?: string | null; // YYYY-MM-DD
+  to_date?: string | null;   // YYYY-MM-DD (bỏ trống = áp dụng từ from_date trở về sau)
+  mainboard?: string | null;
+  lens?: string | null;
+  shell_material?: string | null;
+  note?: string | null;
+}
+
 export interface UidSkuCatalogItem {
   serial_sku: string;
   product_name: string;
@@ -188,6 +200,10 @@ export interface UidSkuCatalogItem {
   warranty_months: number;
   brand: WarrantyBrand;
   product_id: string | null;
+  default_mainboard?: string | null;
+  default_lens?: string | null;
+  default_shell_material?: string | null;
+  hardware_batches_json?: SkuHardwareBatch[];
   created_at: string;
   updated_at: string;
   product?: {
@@ -232,6 +248,10 @@ export interface DeviceWarranty {
   status: WarrantyStatus;
   replaced_by_uid: string | null;
   replaced_from_uid: string | null;
+  hardware_mainboard?: string | null;
+  hardware_lens?: string | null;
+  hardware_shell_material?: string | null;
+  hardware_note?: string | null;
   note: string | null;
   created_at: string;
 }

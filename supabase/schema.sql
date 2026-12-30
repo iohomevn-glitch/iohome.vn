@@ -291,6 +291,10 @@ CREATE TABLE IF NOT EXISTS public.device_warranties (
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('pending', 'active', 'expired', 'swapped', 'void')),
   replaced_by_uid TEXT,
   replaced_from_uid TEXT,
+  hardware_mainboard TEXT,
+  hardware_lens TEXT,
+  hardware_shell_material TEXT,
+  hardware_note TEXT,
   note TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -309,6 +313,10 @@ CREATE TABLE IF NOT EXISTS public.uid_sku_catalog (
   warranty_months INTEGER NOT NULL DEFAULT 12 CHECK (warranty_months > 0),
   brand TEXT NOT NULL DEFAULT 'iohome' CHECK (brand IN ('iohome', 'aivision', 'sefort')),
   product_id UUID REFERENCES public.products(id) ON DELETE SET NULL,
+  default_mainboard TEXT,
+  default_lens TEXT,
+  default_shell_material TEXT,
+  hardware_batches_json JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(hardware_batches_json) = 'array'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

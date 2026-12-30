@@ -2,17 +2,25 @@
 
 import React, { useMemo, useRef, useState } from "react";
 import {
+  Cpu,
   Download,
   Edit3,
   FileSpreadsheet,
   Image as ImageIcon,
+  Layers,
   Plus,
   Search,
   Trash2,
   X,
 } from "lucide-react";
-import type { Product, UidSkuCatalogItem, WarrantyBrand } from "@/types/database";
+import type {
+  Product,
+  SkuHardwareBatch,
+  UidSkuCatalogItem,
+  WarrantyBrand,
+} from "@/types/database";
 import { R2ImageUploader } from "@/components/shared/R2ImageUploader";
+import { formatBatchPeriodVN } from "@/lib/hardware-specs";
 
 const BRAND_BADGE: Record<WarrantyBrand, { label: string; cls: string }> = {
   iohome: { label: "IOHOME", cls: "bg-brand-100 text-brand-800" },
@@ -28,6 +36,10 @@ interface EditFormState {
   brand: WarrantyBrand;
   product_id: string;
   images: string[];
+  default_mainboard: string;
+  default_lens: string;
+  default_shell_material: string;
+  hardware_batches: SkuHardwareBatch[];
   isNew: boolean;
 }
 
@@ -51,17 +63,29 @@ export function UidSkuCatalogTab({
     details?: string[];
   } | null>(null);
   const [editModal, setEditModal] = useState<EditFormState | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [uploadingBatches, setUploadingBatches] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const batchFileRef = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
       if (brandFilter !== "all" && item.brand !== brandFilter) return false;
       if (!q) return true;
+      const batchText = Array.isArray(item.hardware_batches_json)
+        ? item.hardware_batches_json
+            .map((b) => `${b.label || ""} ${b.mainboard || ""} ${b.lens || ""} ${b.mfg_code || ""}`)
+            .join(" ")
+            .toLowerCase()
+        : "";
       return (
         item.serial_sku.toLowerCase().includes(q) ||
         item.product_name.toLowerCase().includes(q) ||
         (item.description || "").toLowerCase().includes(q) ||
+        (item.default_mainboard || "").toLowerCase().includes(q) ||
+        (item.default_lens || "").toLowerCase().includes(q) ||
+        batchText.includes(q) ||
         (item.product?.sku || "").toLowerCase().includes(q)
       );
     });
@@ -76,13 +100,16 @@ export function UidSkuCatalogTab({
     const XLSX = await import("xlsx");
     const sampleRows = [
       {
-        serial_sku: "010203101005",
-        product_name: "Camera ngoài trời AI Vision J52BL 5.0MP",
+        serial_sku: "020216011112Y01",
+        product_name: "[CT-J31BL.K2.Y01] Camera Wi-Fi/LAN cố định 3.0MP – 2 LED trắng",
         description:
-          "Camera ngoài trời 5MP chuẩn IP66, đàm thoại 2 chiều, phát hiện chuyển động AI",
-        warranty_months: 24,
+          "Camera ngoài trời 3.0MP chuẩn IP66, đàm thoại 2 chiều, phát hiện chuyển động AI",
+        warranty_months: 12,
         brand: "aivision",
-        web_sku: "J52BL",
+        web_sku: "CT-J31BL.K2.Y01",
+        default_mainboard: "GK7205V200",
+        default_lens: "3.6mm F1.6",
+        default_shell_material: "Vỏ kim loại",
       },
       {
         serial_sku: "020105110012A01",
@@ -92,20 +119,150 @@ export function UidSkuCatalogTab({
         warranty_months: 24,
         brand: "sefort",
         web_sku: "",
-      },
-      {
-        serial_sku: "030101001005",
-        product_name: "Công tắc cảm ứng 3 chạm Tuya Zigbee 3.0",
-        description: "Công tắc mặt kính 2.5D viền nhôm, cần Hub Zigbee",
-        warranty_months: 12,
-        brand: "iohome",
-        web_sku: "ZGB03USFR02",
+        default_mainboard: "",
+        default_lens: "",
+        default_shell_material: "Hợp kim nhôm",
       },
     ];
     const ws = XLSX.utils.json_to_sheet(sampleRows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "SKU_Tem_UID");
     XLSX.writeFile(wb, "mau-import-sku-tem-uid.xlsx");
+  }
+
+  async function handleDownloadBatchTemplate() {
+    const XLSX = await import("xlsx");
+    const sampleRows = [
+      {
+        serial_sku: "020216011112Y01",
+        ten_dot: "Đợt 1 (T7 - T11/2026)",
+        tu_ngay: "01/07/2026",
+        den_ngay: "30/11/2026",
+        ma_lo: "",
+        mainboard: "T31N + GC2063",
+        ong_kinh: "3.6mm F1.6",
+        chat_lieu_vo: "Vỏ kim loại",
+        ghi_chu: "Lô xưởng đợt 1",
+      },
+      {
+        serial_sku: "020216011112Y01",
+        ten_dot: "Đợt 2 (Từ T12/2026 trở đi)",
+        tu_ngay: "01/12/2026",
+        den_ngay: "",
+        ma_lo: "",
+        mainboard: "GK7205V200 + SC3336",
+        ong_kinh: "4.0mm F1.6",
+        chat_lieu_vo: "Vỏ kim loại",
+        ghi_chu: "Nâng cấp mainboard mới từ tháng 12",
+      },
+    ];
+    const ws = XLSX.utils.json_to_sheet(sampleRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Giai_Doan_Mainboard");
+    XLSX.writeFile(wb, "mau-giai-doan-mainboard-sku.xlsx");
+  }
+
+  async function handleBatchExcelUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingBatches(true);
+    setFeedback(null);
+    try {
+      const XLSX = await import("xlsx");
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: "array" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+        defval: "",
+      });
+
+      if (rows.length === 0) {
+        throw new Error("File Excel/CSV giai đoạn không có dòng dữ liệu nào.");
+      }
+
+      const batchesPayload = rows.map((r) => {
+        const pickRaw = (...keys: string[]) => {
+          for (const k of keys) {
+            if (r[k] !== undefined && String(r[k]).trim() !== "") return r[k];
+            const foundKey = Object.keys(r).find(
+              (rk) => rk.trim().toLowerCase() === k.toLowerCase()
+            );
+            if (foundKey && String(r[foundKey]).trim() !== "") {
+              return r[foundKey];
+            }
+          }
+          return "";
+        };
+
+        return {
+          serial_sku: String(
+            pickRaw("serial_sku", "sku_tem", "ma_sku_tem", "ma_sku", "sku")
+          ).trim(),
+          label: String(
+            pickRaw("label", "ten_dot", "giai_doan", "dot_build")
+          ).trim(),
+          from_date: pickRaw("from_date", "tu_ngay", "ngay_bat_dau", "bat_dau"),
+          to_date: pickRaw("to_date", "den_ngay", "ngay_ket_thuc", "ket_thuc"),
+          mfg_code: String(
+            pickRaw("mfg_code", "ma_lo", "ma_xuat_xuong", "ma_ngay")
+          ).trim(),
+          mainboard: String(pickRaw("mainboard", "main", "bo_mach")).trim(),
+          lens: String(pickRaw("lens", "ong_kinh", "ok")).trim(),
+          shell_material: String(
+            pickRaw("shell_material", "chat_lieu_vo", "vo")
+          ).trim(),
+          note: String(pickRaw("note", "ghi_chu")).trim(),
+        };
+      });
+
+      const res = await fetch("/api/admin/warranties/sku-catalog", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "import_batches",
+          batches: batchesPayload,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({
+          ok: false,
+          text: data.error || "Import giai đoạn thất bại.",
+          details: Array.isArray(data.errors) ? data.errors.slice(0, 8) : undefined,
+        });
+        return;
+      }
+
+      const bySku = new Map<string, UidSkuCatalogItem>();
+      for (const it of items) bySku.set(it.serial_sku, it);
+      for (const it of (data.items || []) as UidSkuCatalogItem[]) {
+        bySku.set(it.serial_sku, it);
+      }
+      const merged = Array.from(bySku.values()).sort(
+        (a, b) =>
+          new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+      );
+      updateList(merged);
+      setFeedback({
+        ok: true,
+        text: data.message,
+        details:
+          Array.isArray(data.errors) && data.errors.length > 0
+            ? data.errors.slice(0, 6)
+            : undefined,
+      });
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text:
+          err instanceof Error
+            ? err.message
+            : "Lỗi đọc file Excel/CSV giai đoạn mainboard.",
+      });
+    } finally {
+      setUploadingBatches(false);
+      if (batchFileRef.current) batchFileRef.current.value = "";
+    }
   }
 
   async function handleMassUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -142,6 +299,10 @@ export function UidSkuCatalogTab({
           return "";
         };
 
+        const mainboardVal = pick("default_mainboard", "mainboard", "main");
+        const lensVal = pick("default_lens", "lens", "ong_kinh");
+        const shellVal = pick("default_shell_material", "shell_material", "chat_lieu_vo");
+
         return {
           serial_sku: pick("serial_sku", "sku_tem", "ma_sku_tem", "ma_tem"),
           product_name: pick("product_name", "ten_san_pham", "name", "ten_sp"),
@@ -150,6 +311,9 @@ export function UidSkuCatalogTab({
           brand: pick("brand", "thuong_hieu") || "iohome",
           web_sku: pick("web_sku", "sku_web", "sku"),
           image_url: pick("image_url", "anh") || undefined,
+          ...(mainboardVal ? { default_mainboard: mainboardVal } : {}),
+          ...(lensVal ? { default_lens: lensVal } : {}),
+          ...(shellVal ? { default_shell_material: shellVal } : {}),
         };
       });
 
@@ -203,6 +367,7 @@ export function UidSkuCatalogTab({
     if (!editModal) return;
     setSaving(true);
     setFeedback(null);
+    setModalError(null);
     try {
       const res = await fetch("/api/admin/warranties/sku-catalog", {
         method: "POST",
@@ -215,6 +380,10 @@ export function UidSkuCatalogTab({
           brand: editModal.brand,
           product_id: editModal.product_id || null,
           image_url: editModal.images[0] || null,
+          default_mainboard: editModal.default_mainboard.trim() || null,
+          default_lens: editModal.default_lens.trim() || null,
+          default_shell_material: editModal.default_shell_material.trim() || null,
+          hardware_batches_json: editModal.hardware_batches,
         }),
       });
       const data = await res.json();
@@ -231,7 +400,7 @@ export function UidSkuCatalogTab({
       setEditModal(null);
       setFeedback({ ok: true, text: data.message || "Đã lưu mã SKU tem!" });
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Lỗi lưu mã SKU tem.");
+      setModalError(err instanceof Error ? err.message : "Lỗi lưu mã SKU tem.");
     } finally {
       setSaving(false);
     }
@@ -257,6 +426,7 @@ export function UidSkuCatalogTab({
   }
 
   function openNewModal() {
+    setModalError(null);
     setEditModal({
       serial_sku: "",
       product_name: "",
@@ -265,11 +435,16 @@ export function UidSkuCatalogTab({
       brand: "iohome",
       product_id: "",
       images: [],
+      default_mainboard: "",
+      default_lens: "",
+      default_shell_material: "",
+      hardware_batches: [],
       isNew: true,
     });
   }
 
   function openEditModal(item: UidSkuCatalogItem) {
+    setModalError(null);
     const thumb =
       item.image_url ||
       (Array.isArray(item.product?.images_json)
@@ -284,7 +459,53 @@ export function UidSkuCatalogTab({
       brand: item.brand,
       product_id: item.product_id || "",
       images: thumb ? [thumb] : [],
+      default_mainboard: item.default_mainboard || "",
+      default_lens: item.default_lens || "",
+      default_shell_material: item.default_shell_material || "",
+      hardware_batches: Array.isArray(item.hardware_batches_json)
+        ? item.hardware_batches_json.map((b) => ({ ...b }))
+        : [],
       isNew: false,
+    });
+  }
+
+  function addBatchRow() {
+    if (!editModal) return;
+    setEditModal({
+      ...editModal,
+      hardware_batches: [
+        ...editModal.hardware_batches,
+        {
+          id: `b_${Date.now()}_${editModal.hardware_batches.length + 1}`,
+          label: `Đợt ${editModal.hardware_batches.length + 1}`,
+          mfg_code: "",
+          from_date: "",
+          to_date: "",
+          mainboard: editModal.default_mainboard || "",
+          lens: editModal.default_lens || "",
+          shell_material: editModal.default_shell_material || "",
+          note: "",
+        },
+      ],
+    });
+  }
+
+  function updateBatchRow(
+    idx: number,
+    patch: Partial<SkuHardwareBatch>
+  ) {
+    if (!editModal) return;
+    const next = editModal.hardware_batches.map((b, i) =>
+      i === idx ? { ...b, ...patch } : b
+    );
+    setEditModal({ ...editModal, hardware_batches: next });
+  }
+
+  function removeBatchRow(idx: number) {
+    if (!editModal) return;
+    setEditModal({
+      ...editModal,
+      hardware_batches: editModal.hardware_batches.filter((_, i) => i !== idx),
     });
   }
 
@@ -338,6 +559,45 @@ export function UidSkuCatalogTab({
             >
               <Plus className="w-3.5 h-3.5" />
               Thêm mã SKU tem
+            </button>
+          </div>
+        </div>
+
+        {/* Thanh import nhanh Giai đoạn Mainboard / Ống kính (Chỉ Admin) */}
+        <div className="p-3 rounded-xl bg-slate-900 text-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="text-xs">
+            <div className="font-extrabold text-cyan-300 flex items-center gap-1.5">
+              <Cpu className="w-3.5 h-3.5" />
+              Quản lý Mainboard &amp; Ống kính theo từng giai đoạn xuất xưởng (Chỉ Admin)
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Cùng 1 mã SKU có thể khai báo nhiều đợt build (Từ ngày → Đến ngày hoặc Mã lô VD <code>D359</code>). Máy tự khớp theo Ngày xuất xưởng trên Serial.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleDownloadBatchTemplate}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 text-[11px] font-bold"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Mẫu Excel Giai đoạn
+            </button>
+            <input
+              ref={batchFileRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+              onChange={handleBatchExcelUpload}
+            />
+            <button
+              type="button"
+              disabled={uploadingBatches}
+              onClick={() => batchFileRef.current?.click()}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[11px] font-extrabold disabled:opacity-50"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              {uploadingBatches ? "Đang Import..." : "Import Giai đoạn Mainboard"}
             </button>
           </div>
         </div>
@@ -460,6 +720,43 @@ export function UidSkuCatalogTab({
                           {item.description}
                         </p>
                       )}
+                      {(item.default_mainboard ||
+                        item.default_lens ||
+                        item.default_shell_material ||
+                        (Array.isArray(item.hardware_batches_json) &&
+                          item.hardware_batches_json.length > 0)) && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                          {item.default_mainboard && (
+                            <span className="px-2 py-0.5 rounded-md bg-slate-900 text-cyan-200 font-mono font-semibold">
+                              Main: {item.default_mainboard}
+                            </span>
+                          )}
+                          {item.default_lens && (
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">
+                              Ống kính: {item.default_lens}
+                            </span>
+                          )}
+                          {item.default_shell_material && (
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">
+                              {item.default_shell_material}
+                            </span>
+                          )}
+                          {Array.isArray(item.hardware_batches_json) &&
+                            item.hardware_batches_json.length > 0 && (
+                              <span
+                                className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold"
+                                title={item.hardware_batches_json
+                                  .map(
+                                    (b) =>
+                                      `${b.label || formatBatchPeriodVN(b)}: ${b.mainboard || "-"} / ${b.lens || "-"}`
+                                  )
+                                  .join("\n")}
+                              >
+                                {item.hardware_batches_json.length} giai đoạn build
+                              </span>
+                            )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -493,7 +790,7 @@ export function UidSkuCatalogTab({
         <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto">
           <form
             onSubmit={handleSaveModal}
-            className="bg-white rounded-3xl w-full max-w-lg p-5 space-y-4 shadow-2xl my-auto"
+            className="bg-white rounded-3xl w-full max-w-2xl p-5 space-y-4 shadow-2xl my-auto max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-extrabold text-slate-900">
@@ -641,6 +938,209 @@ export function UidSkuCatalogTab({
               compact
               label="Ảnh sản phẩm hiển thị khi tra cứu (upload lên Cloudflare R2)"
             />
+
+            {/* Thông số phần cứng nội bộ (Chỉ Admin) + Các giai đoạn xuất xưởng */}
+            <div className="p-3.5 rounded-2xl bg-slate-900 text-slate-100 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-cyan-300 flex items-center gap-1.5">
+                  <Cpu className="w-4 h-4" />
+                  Thông số phần cứng xuất xưởng (Chỉ Admin)
+                </div>
+                <span className="text-[10px] text-slate-400">
+                  Ẩn hoàn toàn với khách hàng
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-300">
+                    Mainboard mặc định
+                  </label>
+                  <input
+                    value={editModal.default_mainboard}
+                    onChange={(e) =>
+                      setEditModal({
+                        ...editModal,
+                        default_mainboard: e.target.value,
+                      })
+                    }
+                    placeholder="VD: GK7205V200 / T31N"
+                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/15 text-xs text-white placeholder:text-slate-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-300">
+                    Ống kính mặc định
+                  </label>
+                  <input
+                    value={editModal.default_lens}
+                    onChange={(e) =>
+                      setEditModal({
+                        ...editModal,
+                        default_lens: e.target.value,
+                      })
+                    }
+                    placeholder="VD: 3.6mm F1.6 / 4.0mm"
+                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/15 text-xs text-white placeholder:text-slate-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-300">
+                    Chất liệu vỏ mặc định
+                  </label>
+                  <input
+                    value={editModal.default_shell_material}
+                    onChange={(e) =>
+                      setEditModal({
+                        ...editModal,
+                        default_shell_material: e.target.value,
+                      })
+                    }
+                    placeholder="VD: Vỏ kim loại / Vỏ nhựa ABS"
+                    className="w-full mt-1 px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/15 text-xs text-white placeholder:text-slate-500"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-bold text-amber-300">
+                      Các giai đoạn / đợt build khác nhau ({editModal.hardware_batches.length})
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Cùng 1 SKU nhưng đổi mainboard/ống kính theo từng đợt ngày xuất xưởng (để trống &ldquo;Đến ngày&rdquo; = áp dụng từ Từ ngày trở về sau).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addBatchRow}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 text-[11px] font-bold"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Thêm giai đoạn
+                  </button>
+                </div>
+
+                {editModal.hardware_batches.length > 0 && (
+                  <div className="space-y-2">
+                    {editModal.hardware_batches.map((b, idx) => (
+                      <div
+                        key={b.id || idx}
+                        className="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            value={b.label || ""}
+                            onChange={(e) =>
+                              updateBatchRow(idx, { label: e.target.value })
+                            }
+                            placeholder={`Tên giai đoạn (VD: Đợt ${idx + 1} T7-T11/2026)`}
+                            className="flex-1 px-2 py-1 rounded-lg bg-slate-950/70 border border-white/15 text-xs font-bold text-amber-200 placeholder:text-slate-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeBatchRow(idx)}
+                            className="p-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-300"
+                            title="Xóa giai đoạn này"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="text-[10px] text-slate-400">
+                              Từ ngày xuất xưởng
+                            </label>
+                            <input
+                              type="date"
+                              value={b.from_date || ""}
+                              onChange={(e) =>
+                                updateBatchRow(idx, { from_date: e.target.value })
+                              }
+                              className="w-full mt-0.5 px-2 py-1.5 rounded-lg bg-slate-950/70 border border-white/15 text-xs text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-slate-400">
+                              Đến ngày (bỏ trống = trở đi)
+                            </label>
+                            <input
+                              type="date"
+                              value={b.to_date || ""}
+                              onChange={(e) =>
+                                updateBatchRow(idx, { to_date: e.target.value })
+                              }
+                              className="w-full mt-0.5 px-2 py-1.5 rounded-lg bg-slate-950/70 border border-white/15 text-xs text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-slate-400">
+                              Hoặc Mã ngày lô (VD: D359)
+                            </label>
+                            <input
+                              value={b.mfg_code || ""}
+                              onChange={(e) =>
+                                updateBatchRow(idx, {
+                                  mfg_code: e.target.value.toUpperCase(),
+                                })
+                              }
+                              placeholder="VD: D359"
+                              className="w-full mt-0.5 px-2 py-1.5 rounded-lg bg-slate-950/70 border border-white/15 text-xs font-mono uppercase text-white placeholder:text-slate-500"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <input
+                            value={b.mainboard || ""}
+                            onChange={(e) =>
+                              updateBatchRow(idx, { mainboard: e.target.value })
+                            }
+                            placeholder="Mainboard đợt này *"
+                            className="px-2 py-1.5 rounded-lg bg-slate-950/70 border border-white/15 text-xs text-white placeholder:text-slate-500"
+                          />
+                          <input
+                            value={b.lens || ""}
+                            onChange={(e) =>
+                              updateBatchRow(idx, { lens: e.target.value })
+                            }
+                            placeholder="Ống kính đợt này"
+                            className="px-2 py-1.5 rounded-lg bg-slate-950/70 border border-white/15 text-xs text-white placeholder:text-slate-500"
+                          />
+                          <input
+                            value={b.shell_material || ""}
+                            onChange={(e) =>
+                              updateBatchRow(idx, {
+                                shell_material: e.target.value,
+                              })
+                            }
+                            placeholder="Chất liệu vỏ (tùy chọn)"
+                            className="px-2 py-1.5 rounded-lg bg-slate-950/70 border border-white/15 text-xs text-white placeholder:text-slate-500"
+                          />
+                        </div>
+
+                        <input
+                          value={b.note || ""}
+                          onChange={(e) =>
+                            updateBatchRow(idx, { note: e.target.value })
+                          }
+                          placeholder="Ghi chú đợt build (tùy chọn)..."
+                          className="w-full px-2 py-1.5 rounded-lg bg-slate-950/70 border border-white/15 text-xs text-slate-200 placeholder:text-slate-500"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {modalError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+                {modalError}
+              </div>
+            )}
 
             <div className="flex justify-end gap-2 pt-2">
               <button
