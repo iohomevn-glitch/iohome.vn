@@ -230,3 +230,61 @@ export async function PATCH(
     );
   }
 }
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const admin = await requireAdmin();
+  if (!admin) {
+    return NextResponse.json(
+      { error: "Chỉ Admin mới có quyền xóa mã UID bảo hành." },
+      { status: 403 }
+    );
+  }
+
+  const { id } = await context.params;
+
+  try {
+    const supabase = createSupabaseAdminClient();
+    const { data: existing, error: fetchErr } = await supabase
+      .from("device_warranties")
+      .select("id, uid")
+      .eq("id", id)
+      .single();
+
+    if (fetchErr || !existing) {
+      return NextResponse.json(
+        { error: "Không tìm thấy bản ghi bảo hành UID." },
+        { status: 404 }
+      );
+    }
+
+    // Xóa OTP chưa dùng liên quan (nếu có) và xóa bản ghi UID bị bắn nhầm để có thể quét lại sau
+    await supabase
+      .from("warranty_activation_otps")
+      .delete()
+      .eq("uid", existing.uid);
+
+    const { error: delErr } = await supabase
+      .from("device_warranties")
+      .delete()
+      .eq("id", id);
+
+    if (delErr) {
+      return NextResponse.json({ error: delErr.message }, { status: 400 });
+    }
+
+    return NextResponse.json({
+      ok: true,
+      deleted_id: id,
+      uid: existing.uid,
+      message: `Đã xóa mã UID ${existing.uid}. Bạn có thể quét lại mã này mới hoàn toàn.`,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Lỗi xóa mã UID." },
+      { status: 500 }
+    );
+  }
+}

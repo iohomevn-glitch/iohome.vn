@@ -238,18 +238,17 @@ export function OrdersManager({
   }
 
   async function handleVoidPoUid(poCode: string, warrantyId: string, uid: string) {
-    if (!confirm(`Gỡ (void) mã UID ${uid} khỏi đơn ${poCode} để quét lại mã khác?`)) {
+    if (
+      !confirm(
+        `Gỡ & xóa mã UID ${uid} khỏi đơn ${poCode}?\n(Sau khi gỡ bạn có thể quét lại mã này mới hoàn toàn)`
+      )
+    ) {
       return;
     }
     setUidActionBusy(true);
     try {
       const res = await fetch(`/api/admin/warranties/${warrantyId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "void",
-          reason: `Gỡ mã quét nhầm trên đơn ${poCode}`,
-        }),
+        method: "DELETE",
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Không gỡ được mã UID.");

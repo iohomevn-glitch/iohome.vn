@@ -15,6 +15,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
   X,
   Zap,
@@ -538,6 +539,26 @@ export function WarrantiesManager({
       });
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDeleteWarranty(w: DeviceWarranty) {
+    if (
+      !confirm(
+        `Xóa mã UID ${w.uid} (${w.product_name}) khỏi danh sách bảo hành?\n(Sau khi xóa bạn có thể quét lại mã này mới hoàn toàn)`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/admin/warranties/${w.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Xóa mã UID thất bại.");
+      setList((prev) => prev.filter((item) => item.id !== w.id));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Lỗi xóa mã UID.");
     }
   }
 
@@ -1448,6 +1469,15 @@ export function WarrantiesManager({
                             Đổi mới 1-1
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteWarranty(w)}
+                          className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold"
+                          title="Xóa mã UID bắn nhầm (Chỉ Admin)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Xóa
+                        </button>
                       </div>
                     )}
                   </div>
