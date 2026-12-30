@@ -4,6 +4,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { addDaysToDate, addMonthsToDate } from "@/lib/warranty";
 import { formatDateVN, normalizePhone } from "@/lib/format";
 import { canonicalizeUid, unmask12 } from "@/lib/uid-cipher";
+import { normalizeBrand } from "@/lib/warranty-cors";
 import { getWarrantyCipherSettings } from "@/lib/warranty-service";
 import type { WarrantyBrand } from "@/types/database";
 
@@ -64,10 +65,16 @@ export async function POST(request: Request) {
 
     const mode: "pending_7d" | "activate_now" =
       body.mode === "activate_now" ? "activate_now" : "pending_7d";
+    const allowLegacy = isAdmin && Boolean(body.allow_legacy);
     const defaultCustomerName = String(body.customer_name || "").trim();
     const defaultPhone = normalizePhone(String(body.phone || "").trim());
     const defaultAddress = String(body.address || "").trim() || null;
     const defaultNote = String(body.note || "").trim() || null;
+    const defaultProductName = String(body.product_name || "").trim();
+    const defaultProductId = body.product_id ? String(body.product_id) : null;
+    const defaultBrand: WarrantyBrand | null = body.brand
+      ? normalizeBrand(String(body.brand))
+      : null;
     const defaultMonths = Math.max(
       1,
       Math.min(120, Number(body.warranty_months) || 12)
@@ -91,7 +98,7 @@ export async function POST(request: Request) {
     }
 
     const { secretKeyHex, autoActivateDays } = await getWarrantyCipherSettings();
-    if (!secretKeyHex) {
+    if (!secretKeyHex && !allowLegacy) {
       return NextResponse.json(
         {
           error:
@@ -108,34 +115,63 @@ export async function POST(request: Request) {
     const parsedRows: {
       rowIdx: number;
       uidCanonical: string;
-      decodedSerial: string;
-      serialSku: string;
+      decodedSerial: string | null;
+      serialSku: string | null;
       input: BatchItemInput;
     }[] = [];
 
     rawItems.forEach((item, idx) => {
       const rawUid = String(item.uid || "").trim();
       if (!rawUid) return;
-      const decoded = unmask12(rawUid, secretKeyHex);
-      if (!decoded.ok || !decoded.data) {
+
+      const decoded = secretKeyHex ? unmask12(rawUid, secretKeyHex) : null;
+      if (decoded?.ok && decoded.data) {
+        const uidCanon = decoded.data.uidFormatted;
+        if (seenUids.has(uidCanon)) {
+          errors.push(
+            `Dòng ${idx + 1} (${uidCanon}): Bị trùng lặp ngay trong file/danh sách nhập.`
+          );
+          return;
+        }
+        seenUids.add(uidCanon);
+        parsedRows.push({
+          rowIdx: idx + 1,
+          uidCanonical: uidCanon,
+          decodedSerial: decoded.data.serial,
+          serialSku: decoded.data.serialSku,
+          input: item,
+        });
+        return;
+      }
+
+      if (!allowLegacy) {
         errors.push(
-          `Dòng ${idx + 1} (${rawUid}): ${decoded.error || "Mã UID không hợp lệ."}`
+          `Dòng ${idx + 1} (${rawUid}): ${
+            decoded?.error ||
+            "Mã UID không đúng chuẩn Mask12 (bật tùy chọn mã chưa Mask12 nếu nhập Serial cũ)."
+          }`
         );
         return;
       }
-      const uidCanon = decoded.data.uidFormatted;
-      if (seenUids.has(uidCanon)) {
+
+      // Chế độ Admin cho phép mã chưa mã hóa Mask12 (Serial cũ / dòng SP chưa tạo Mask12)
+      const legacyUid = rawUid.toUpperCase().replace(/\s+/g, "");
+      if (legacyUid.length < 4) {
+        errors.push(`Dòng ${idx + 1} (${rawUid}): Mã quá ngắn (tối thiểu 4 ký tự).`);
+        return;
+      }
+      if (seenUids.has(legacyUid)) {
         errors.push(
-          `Dòng ${idx + 1} (${uidCanon}): Bị trùng lặp ngay trong file/danh sách nhập.`
+          `Dòng ${idx + 1} (${legacyUid}): Bị trùng lặp ngay trong file/danh sách nhập.`
         );
         return;
       }
-      seenUids.add(uidCanon);
+      seenUids.add(legacyUid);
       parsedRows.push({
         rowIdx: idx + 1,
-        uidCanonical: uidCanon,
-        decodedSerial: decoded.data.serial,
-        serialSku: decoded.data.serialSku,
+        uidCanonical: legacyUid,
+        decodedSerial: null,
+        serialSku: null,
         input: item,
       });
     });
@@ -154,19 +190,27 @@ export async function POST(request: Request) {
       r.uidCanonical,
       r.uidCanonical.replace(/-/g, ""),
     ]);
-    const uniqueSkus = Array.from(new Set(parsedRows.map((r) => r.serialSku)));
+    const uniqueSkus = Array.from(
+      new Set(
+        parsedRows
+          .map((r) => r.serialSku)
+          .filter((s): s is string => Boolean(s))
+      )
+    );
 
     const [existingRes, catalogRes] = await Promise.all([
       supabase
         .from("device_warranties")
         .select("uid")
         .in("uid", candidateUids),
-      supabase
-        .from("uid_sku_catalog")
-        .select(
-          "serial_sku, product_name, description, image_url, warranty_months, brand, product_id, product:products(id, name, description, images_json, warranty_months)"
-        )
-        .in("serial_sku", uniqueSkus),
+      uniqueSkus.length > 0
+        ? supabase
+            .from("uid_sku_catalog")
+            .select(
+              "serial_sku, product_name, description, image_url, warranty_months, brand, product_id, product:products(id, name, description, images_json, warranty_months)"
+            )
+            .in("serial_sku", uniqueSkus)
+        : Promise.resolve({ data: [] }),
     ]);
 
     const existingSet = new Set(
@@ -213,10 +257,12 @@ export async function POST(request: Request) {
         continue;
       }
 
-      const cat = catalogMap.get(row.serialSku.toUpperCase());
+      const cat = row.serialSku
+        ? catalogMap.get(row.serialSku.toUpperCase())
+        : undefined;
       if (cat) {
         matchedCatalogCount += 1;
-      } else {
+      } else if (row.serialSku) {
         unmatchedSkus.add(row.serialSku);
       }
 
@@ -289,14 +335,17 @@ export async function POST(request: Request) {
 
       toInsert.push({
         uid: row.uidCanonical,
-        product_id: cat?.product_id || null,
+        product_id: cat?.product_id || defaultProductId || null,
         product_name:
           String(row.input.product_name || "").trim() ||
           cat?.product_name ||
-          `Thiết bị (SKU ${row.serialSku})`,
+          defaultProductName ||
+          (row.serialSku
+            ? `Thiết bị (SKU ${row.serialSku})`
+            : "Thiết bị Smarthome IOHOME"),
         product_description: cat?.description || null,
         product_image_url: cat?.image_url || null,
-        brand: cat?.brand || "iohome",
+        brand: cat?.brand || defaultBrand || "iohome",
         serial_sku: row.serialSku,
         decoded_serial: row.decodedSerial,
         customer_name: custName,

@@ -71,35 +71,44 @@ export async function POST(request: Request) {
     // 1. Tự kích hoạt nếu thiết bị đã quá hạn 7 ngày
     await autoActivateDueWarranties(rawUid);
 
-    // 2. Xác thực mật mã Mask12 / Unmask12 bằng Secret Key của Admin
+    // 2. Xác thực mật mã Mask12 / Unmask12; nếu là mã chưa mã hóa Mask12 do Admin chủ động nhập xuất bán thì vẫn cho kích hoạt
     const { secretKeyHex } = await getWarrantyCipherSettings();
-    if (!secretKeyHex) {
-      return jsonWithCors(
-        request,
-        {
-          error:
-            "Hệ thống bảo hành đang bảo trì cấu hình mã hóa. Vui lòng liên hệ kỹ thuật để được hỗ trợ.",
-        },
-        { status: 503 }
-      );
-    }
+    const decoded = secretKeyHex ? unmask12(rawUid, secretKeyHex) : null;
 
-    const decoded = unmask12(rawUid, secretKeyHex);
-    if (!decoded.ok || !decoded.data) {
-      return jsonWithCors(
-        request,
-        {
-          error:
-            "Mã UID không hợp lệ hoặc gõ nhầm ký tự. Vui lòng quét lại mã QR trên tem sản phẩm.",
-        },
-        { status: 400 }
-      );
-    }
+    let warranty = null;
+    let decodedSerialForOtp: string | null = null;
 
-    const uidCanonical = decoded.data.uidFormatted;
+    if (decoded?.ok && decoded.data) {
+      decodedSerialForOtp = decoded.data.serial;
+      warranty = await findWarrantyByUidFlexible(decoded.data.uidFormatted);
+    } else {
+      // Thử tra trực tiếp trong device_warranties (chỉ khớp nếu Admin đã chủ động nhập mã cũ/chưa Mask12 này lên hệ thống)
+      const legacyMatch = await findWarrantyByUidFlexible(rawUid);
+      if (legacyMatch) {
+        warranty = legacyMatch;
+        decodedSerialForOtp = legacyMatch.decoded_serial || null;
+      } else if (!secretKeyHex) {
+        return jsonWithCors(
+          request,
+          {
+            error:
+              "Hệ thống bảo hành đang bảo trì cấu hình mã hóa. Vui lòng liên hệ kỹ thuật để được hỗ trợ.",
+          },
+          { status: 503 }
+        );
+      } else {
+        return jsonWithCors(
+          request,
+          {
+            error:
+              "Mã UID không hợp lệ hoặc gõ nhầm ký tự. Vui lòng quét lại mã QR trên tem sản phẩm.",
+          },
+          { status: 400 }
+        );
+      }
+    }
 
     // 3. Kiểm tra thiết bị đã được scan xuất bán trên hệ thống chưa
-    const warranty = await findWarrantyByUidFlexible(uidCanonical);
     if (!warranty) {
       return jsonWithCors(
         request,
@@ -168,7 +177,7 @@ export async function POST(request: Request) {
       .from("warranty_activation_otps")
       .insert({
         uid: warranty.uid,
-        decoded_serial: decoded.data.serial,
+        decoded_serial: decodedSerialForOtp,
         customer_name: customerName,
         phone,
         email,

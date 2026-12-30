@@ -111,6 +111,10 @@ export function WarrantiesManager({
   const [batchAddress, setBatchAddress] = useState("");
   const [batchNote, setBatchNote] = useState("");
   const [batchSoldDate, setBatchSoldDate] = useState(""); // Chỉ Admin: ngày bán chung của lô
+  const [batchAllowLegacy, setBatchAllowLegacy] = useState(false); // Chỉ Admin: cho phép mã chưa mã hóa Mask12
+  const [batchProductName, setBatchProductName] = useState("");
+  const [batchBrand, setBatchBrand] = useState<WarrantyBrand>("iohome");
+  const [batchWarrantyMonths, setBatchWarrantyMonths] = useState(12);
   const [batchBusy, setBatchBusy] = useState(false);
 
   // Modal Sửa ngày bảo hành (Chỉ Admin)
@@ -297,10 +301,16 @@ export function WarrantiesManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: batchMode,
+          allow_legacy: isAdmin && batchAllowLegacy,
           customer_name: batchCustomer,
           phone: batchPhone,
           address: batchAddress,
           note: batchNote,
+          ...(batchAllowLegacy && batchProductName.trim()
+            ? { product_name: batchProductName.trim() }
+            : {}),
+          ...(batchAllowLegacy ? { brand: batchBrand } : {}),
+          warranty_months: batchWarrantyMonths,
           ...(isAdmin && batchSoldDate ? { sold_date: batchSoldDate } : {}),
           items: itemsPayload,
         }),
@@ -1513,25 +1523,75 @@ export function WarrantiesManager({
             </div>
 
             {isAdmin && (
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-2">
-                <label className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-brand-600" />
-                  Ngày bán chung của lô (Chỉ Admin — trống = hôm nay):
-                </label>
-                <input
-                  type="date"
-                  value={batchSoldDate}
-                  onChange={(e) => setBatchSoldDate(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
-                />
-                {batchSoldDate && (
-                  <button
-                    type="button"
-                    onClick={() => setBatchSoldDate("")}
-                    className="text-xs text-slate-500 underline"
-                  >
-                    Xóa
-                  </button>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-brand-600" />
+                      Ngày bán chung (Chỉ Admin — trống = hôm nay):
+                    </label>
+                    <input
+                      type="date"
+                      value={batchSoldDate}
+                      onChange={(e) => setBatchSoldDate(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                    />
+                    {batchSoldDate && (
+                      <button
+                        type="button"
+                        onClick={() => setBatchSoldDate("")}
+                        className="text-xs text-slate-500 underline"
+                      >
+                        Xóa
+                      </button>
+                    )}
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={batchAllowLegacy}
+                      onChange={(e) => setBatchAllowLegacy(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    Cho phép mã chưa tạo Mask12 (Serial / UID cũ)
+                  </label>
+                </div>
+
+                {batchAllowLegacy && (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-200">
+                    <input
+                      value={batchProductName}
+                      onChange={(e) => setBatchProductName(e.target.value)}
+                      placeholder="Tên sản phẩm áp chung cho lô chưa Mask12 *"
+                      className="sm:col-span-6 px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-semibold"
+                    />
+                    <select
+                      value={batchBrand}
+                      onChange={(e) =>
+                        setBatchBrand(e.target.value as WarrantyBrand)
+                      }
+                      className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-bold"
+                    >
+                      <option value="iohome">Hãng: IOHOME.VN</option>
+                      <option value="aivision">Hãng: AI VISION</option>
+                      <option value="sefort">Hãng: SEFORT</option>
+                    </select>
+                    <div className="sm:col-span-3 flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={batchWarrantyMonths}
+                        onChange={(e) =>
+                          setBatchWarrantyMonths(Number(e.target.value) || 12)
+                        }
+                        className="w-16 px-2 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-bold text-center"
+                      />
+                      <span className="text-xs text-slate-600 font-semibold">
+                        tháng BH
+                      </span>
+                    </div>
+                  </div>
                 )}
               </div>
             )}

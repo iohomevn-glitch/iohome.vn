@@ -89,6 +89,7 @@ export function OrdersManager({
   const [scanSoldDate, setScanSoldDate] = useState("");
   const [scanUid, setScanUid] = useState("");
   const [scanBatchText, setScanBatchText] = useState("");
+  const [scanAllowLegacy, setScanAllowLegacy] = useState(false);
   const [scanItemIdx, setScanItemIdx] = useState(0);
   const [scanWarrantyMonths, setScanWarrantyMonths] = useState(12);
   const [scanSaving, setScanSaving] = useState(false);
@@ -816,6 +817,7 @@ export function OrdersManager({
                         );
                         setScanUid("");
                         setScanBatchText("");
+                        setScanAllowLegacy(false);
                         setScanItemIdx(0);
                         setScanWarrantyMonths(12);
                         setScanMsg(null);
@@ -960,12 +962,15 @@ export function OrdersManager({
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
                         mode: scanMode,
-                        default_customer_name: scanOrderTarget.customer_name,
-                        default_phone: scanOrderTarget.phone,
-                        default_address: cleanAddress,
-                        default_note: scanOrderTarget.order_code,
-                        default_warranty_months: scanWarrantyMonths,
-                        default_sold_date: scanSoldDate || null,
+                        allow_legacy: scanAllowLegacy,
+                        customer_name: scanOrderTarget.customer_name,
+                        phone: scanOrderTarget.phone,
+                        address: cleanAddress,
+                        note: scanOrderTarget.order_code,
+                        product_id: chosenItem?.product_id || null,
+                        product_name: chosenItem?.product_name || undefined,
+                        warranty_months: scanWarrantyMonths,
+                        sold_date: scanSoldDate || null,
                         items: uids.map((u) => ({
                           uid: u,
                           product_name: chosenItem?.product_name || undefined,
@@ -1007,6 +1012,7 @@ export function OrdersManager({
                       phone: scanOrderTarget.phone,
                       address: cleanAddress,
                       mode: scanMode,
+                      allow_legacy: scanAllowLegacy,
                       sold_date: scanSoldDate || null,
                       note: scanOrderTarget.order_code,
                     }),
@@ -1197,6 +1203,16 @@ export function OrdersManager({
                 />
               </div>
             )}
+
+            <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={scanAllowLegacy}
+                onChange={(e) => setScanAllowLegacy(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              Cho phép mã chưa tạo Mask12 (Serial / UID cũ)
+            </label>
 
             <div className="flex gap-2">
               {scanTab === "single" && (
@@ -1590,7 +1606,17 @@ export function OrdersManager({
                   )}
                 </span>
               </div>
-              <div className="flex gap-2">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={scanAllowLegacy}
+                onChange={(e) => setScanAllowLegacy(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              Cho phép mã chưa tạo Mask12 (Serial / UID cũ)
+            </label>
+
+            <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
