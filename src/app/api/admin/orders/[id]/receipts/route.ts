@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { generateBusinessCode } from "@/lib/format";
+import { formatVnd, generateBusinessCode } from "@/lib/format";
 
 export async function POST(
   request: Request,
@@ -138,8 +138,8 @@ export async function POST(
       ok: true,
       receipt: created,
       message: markPaidNow
-        ? `Đã ghi nhận thu ${amount.toLocaleString("vi-VN")}đ (${created.receipt_code}) cho đơn ${order.order_code}!`
-        : `Đã tạo phiếu thu ${created.receipt_code} (${amount.toLocaleString("vi-VN")}đ) kèm link VietQR 24h!`,
+        ? `Đã ghi nhận thu ${formatVnd(amount)} (${created.receipt_code}) cho đơn ${order.order_code}!`
+        : `Đã tạo phiếu thu ${created.receipt_code} (${formatVnd(amount)}) kèm link VietQR 24h!`,
     });
   } catch (err) {
     return NextResponse.json(

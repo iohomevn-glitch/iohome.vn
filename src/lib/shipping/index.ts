@@ -6,6 +6,7 @@ import type {
 } from "./types";
 import { createGhnShipment } from "./ghn";
 import { createGhtkShipment } from "./ghtk";
+import { formatVnd } from "@/lib/format";
 
 export type {
   CreateShipmentInput,
@@ -50,9 +51,9 @@ export function calculateShippingFee(
       carrier,
       fee: 0,
       isFreeship: true,
-      reason: `Miễn phí vận chuyển cho đơn từ ${new Intl.NumberFormat("vi-VN").format(
+      reason: `Miễn phí vận chuyển cho đơn từ ${formatVnd(
         input.freeshipThreshold
-      )}₫`,
+      )}`,
       estimatedDays,
     };
   }

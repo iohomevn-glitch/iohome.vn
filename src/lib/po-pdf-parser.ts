@@ -1,5 +1,5 @@
 import { extractTextItems, type StructuredTextItem } from "unpdf";
-import { normalizePhone } from "@/lib/format";
+import { formatVnd, normalizePhone } from "@/lib/format";
 
 export interface ParsedPoItem {
   sku: string;
@@ -606,7 +606,7 @@ export async function parseIohomePoPdf(
 
   if (!totalMatches && declaredTotal !== null) {
     warnings.push(
-      `Tổng tính từ các dòng (${computedTotal.toLocaleString("vi-VN")}đ) lệch với Tổng cộng trên PDF (${declaredTotal.toLocaleString("vi-VN")}đ). Vui lòng kiểm tra lại đơn giá/số lượng trước khi lưu.`
+      `Tổng tính từ các dòng (${formatVnd(computedTotal)}) lệch với Tổng cộng trên PDF (${formatVnd(declaredTotal)}). Vui lòng kiểm tra lại đơn giá/số lượng trước khi lưu.`
     );
   }
   if (!phone) {

@@ -7,6 +7,7 @@ import { getActiveVouchers, getPublicSettings } from "@/lib/data";
 import type { Product } from "@/types/database";
 import { FlashSaleCountdown } from "@/components/storefront/FlashSaleCountdown";
 import { ProductCard } from "@/components/storefront/ProductCard";
+import { formatVnd } from "@/lib/format";
 
 export const metadata: Metadata = {
   title: "Khuyến mãi - Hot & Flash Sale Smarthome",
@@ -71,8 +72,7 @@ export default async function PromoPage() {
                     {v.title}
                   </div>
                   <div className="text-xs text-slate-500 mt-1">
-                    Đơn tối thiểu{" "}
-                    {new Intl.NumberFormat("vi-VN").format(v.min_order)}₫
+                    Đơn tối thiểu {formatVnd(v.min_order)}
                   </div>
                 </div>
               </div>

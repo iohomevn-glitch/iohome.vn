@@ -6,6 +6,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Settings } from "@/types/database";
 import { buildVietQrUrl, VIETNAM_BANKS } from "@/lib/vietqr";
 import { isValidSecretKeyHex } from "@/lib/uid-cipher";
+import { VnNumberInput } from "@/components/shared/VnNumberInput";
 
 export function SettingsManager({
   initialSettings,
@@ -212,28 +213,24 @@ export function SettingsManager({
             <label className="text-xs font-bold text-slate-600">
               Phí ship đồng giá (VNĐ)
             </label>
-            <input
-              type="number"
-              min={0}
+            <VnNumberInput
               value={form.flat_shipping_fee}
-              onChange={(e) =>
-                setForm({ ...form, flat_shipping_fee: Number(e.target.value) })
+              onValueChange={(_, num) =>
+                setForm({ ...form, flat_shipping_fee: num })
               }
-              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
             />
           </div>
           <div>
             <label className="text-xs font-bold text-slate-600">
               Ngưỡng Freeship (VNĐ)
             </label>
-            <input
-              type="number"
-              min={0}
+            <VnNumberInput
               value={form.freeship_threshold}
-              onChange={(e) =>
-                setForm({ ...form, freeship_threshold: Number(e.target.value) })
+              onValueChange={(_, num) =>
+                setForm({ ...form, freeship_threshold: num })
               }
-              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+              className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
             />
           </div>
           <div>

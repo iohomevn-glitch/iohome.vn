@@ -21,6 +21,7 @@ import type {
 import { formatVnd, slugifyVN } from "@/lib/format";
 import { CONNECTION_OPTIONS, resolveRequiresHub } from "@/lib/connection";
 import { R2ImageUploader } from "@/components/shared/R2ImageUploader";
+import { VnNumberInput } from "@/components/shared/VnNumberInput";
 
 interface ProductRow extends Product {
   variants: ProductVariant[];
@@ -696,48 +697,45 @@ export function ProductsManager({
                   <label className="text-xs font-bold text-slate-700">
                     Giá gốc (VNĐ)
                   </label>
-                  <input
-                    type="number"
-                    min={0}
+                  <VnNumberInput
                     value={editing.base_price}
-                    onChange={(e) =>
+                    onValueChange={(_, num) =>
                       setEditing({
                         ...editing,
-                        base_price: Number(e.target.value || 0),
+                        base_price: num,
                       })
                     }
-                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    placeholder="VD: 1.500.000"
+                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
                   />
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-700">
                     Giá khuyến mãi
                   </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={editing.sale_price || ""}
-                    onChange={(e) =>
+                  <VnNumberInput
+                    value={editing.sale_price ?? ""}
+                    emptyWhenZero
+                    onValueChange={(str, num) =>
                       setEditing({
                         ...editing,
-                        sale_price: e.target.value ? Number(e.target.value) : null,
+                        sale_price: str ? num : null,
                       })
                     }
-                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    placeholder="Bỏ trống nếu không giảm"
+                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
                   />
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-700">
                     Cân nặng (gram)
                   </label>
-                  <input
-                    type="number"
-                    min={0}
+                  <VnNumberInput
                     value={editing.weight_gram}
-                    onChange={(e) =>
+                    onValueChange={(_, num) =>
                       setEditing({
                         ...editing,
-                        weight_gram: Number(e.target.value || 0),
+                        weight_gram: num,
                       })
                     }
                     className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
@@ -899,45 +897,40 @@ export function ProductsManager({
                       }
                       className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
                     />
-                    <input
-                      type="number"
+                    <VnNumberInput
                       placeholder="Giá bán"
                       value={v.price}
-                      onChange={(e) =>
+                      onValueChange={(_, num) =>
                         setEditing({
                           ...editing,
                           variants: editing.variants.map((x, i) =>
-                            i === idx ? { ...x, price: Number(e.target.value) } : x
+                            i === idx ? { ...x, price: num } : x
                           ),
                         })
                       }
-                      className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                      className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
                     />
-                    <input
-                      type="number"
+                    <VnNumberInput
                       placeholder="Gram"
                       value={v.weight_gram}
-                      onChange={(e) =>
+                      onValueChange={(_, num) =>
                         setEditing({
                           ...editing,
                           variants: editing.variants.map((x, i) =>
-                            i === idx
-                              ? { ...x, weight_gram: Number(e.target.value) }
-                              : x
+                            i === idx ? { ...x, weight_gram: num } : x
                           ),
                         })
                       }
                       className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
                     />
-                    <input
-                      type="number"
+                    <VnNumberInput
                       placeholder="Kho"
                       value={v.stock}
-                      onChange={(e) =>
+                      onValueChange={(_, num) =>
                         setEditing({
                           ...editing,
                           variants: editing.variants.map((x, i) =>
-                            i === idx ? { ...x, stock: Number(e.target.value) } : x
+                            i === idx ? { ...x, stock: num } : x
                           ),
                         })
                       }
@@ -979,13 +972,11 @@ export function ProductsManager({
                         </option>
                       ))}
                   </select>
-                  <input
-                    type="number"
-                    min={0}
+                  <VnNumberInput
                     value={addonPrice}
-                    onChange={(e) => setAddonPrice(Number(e.target.value || 0))}
+                    onValueChange={(_, num) => setAddonPrice(num)}
                     placeholder="Giá deal sốc"
-                    className="w-36 px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    className="w-36 px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
                   />
                   <button
                     type="button"

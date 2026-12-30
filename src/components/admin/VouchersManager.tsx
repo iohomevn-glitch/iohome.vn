@@ -5,6 +5,7 @@ import { Edit3, Plus, Save, Trash2, X } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Voucher } from "@/types/database";
 import { formatDateVN, formatVnd } from "@/lib/format";
+import { VnNumberInput } from "@/components/shared/VnNumberInput";
 
 export function VouchersManager({
   initialVouchers,
@@ -227,44 +228,40 @@ export function VouchersManager({
                 <option value="percent">Giảm phần trăm (%)</option>
                 <option value="freeship">Miễn phí ship</option>
               </select>
-              <input
-                type="number"
-                min={0}
+              <VnNumberInput
                 placeholder="Giá trị giảm"
                 value={editing.discount_value ?? 0}
-                onChange={(e) =>
+                allowDecimal={editing.discount_type === "percent"}
+                onValueChange={(_, num) =>
                   setEditing({
                     ...editing,
-                    discount_value: Number(e.target.value || 0),
+                    discount_value: num,
                   })
                 }
-                className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+                className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
-              <input
-                type="number"
-                min={0}
+              <VnNumberInput
                 placeholder="Đơn tối thiểu (VNĐ)"
                 value={editing.min_order ?? 0}
-                onChange={(e) =>
+                onValueChange={(_, num) =>
                   setEditing({
                     ...editing,
-                    min_order: Number(e.target.value || 0),
+                    min_order: num,
                   })
                 }
-                className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+                className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
               />
-              <input
-                type="number"
-                min={1}
+              <VnNumberInput
                 placeholder="Số lượt tối đa"
                 value={editing.max_uses ?? ""}
-                onChange={(e) =>
+                emptyWhenZero
+                onValueChange={(str, num) =>
                   setEditing({
                     ...editing,
-                    max_uses: e.target.value ? Number(e.target.value) : null,
+                    max_uses: str ? num : null,
                   })
                 }
                 className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm"

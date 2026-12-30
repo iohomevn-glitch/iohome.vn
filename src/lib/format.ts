@@ -5,9 +5,134 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+/**
+ * Quy tắc ghi số chuẩn Việt Nam trên toàn hệ thống:
+ * - Dấu chấm (.) cho hàng ngàn: 1.000.000, 2.590.000
+ * - Dấu phẩy (,) cho phần thập phân (số lẻ): 1.250,5 hoặc 4,8
+ */
+export function formatNumberVN(
+  value: number | string | null | undefined,
+  maxDecimals = 2
+): string {
+  const num = typeof value === "number" ? value : parseNumberVN(value);
+  if (!Number.isFinite(num)) return "0";
+  const sign = num < 0 ? "-" : "";
+  const abs = Math.abs(num);
+  const fixed =
+    maxDecimals <= 0
+      ? String(Math.round(abs))
+      : Number(abs.toFixed(maxDecimals)).toString();
+  const [intPart, decPart] = fixed.split(".");
+  const groupedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return decPart ? `${sign}${groupedInt},${decPart}` : `${sign}${groupedInt}`;
+}
+
+/**
+ * Chuyển chuỗi số người dùng gõ/dán (chuẩn VN "2.590.000", "1.250,5" hoặc copy từ Excel "2,590,000") sang number.
+ */
+export function parseNumberVN(
+  raw: string | number | null | undefined
+): number {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : 0;
+  const s = String(raw ?? "").trim();
+  if (!s) return 0;
+
+  // Bỏ mọi ký tự trừ số, dấu '.', dấu ',', dấu '-'
+  const cleaned = s.replace(/[^\d.,-]/g, "");
+  if (!cleaned) return 0;
+
+  // Nếu có cả '.' và ',': ký tự xuất hiện sau cùng là dấu thập phân
+  const lastDot = cleaned.lastIndexOf(".");
+  const lastComma = cleaned.lastIndexOf(",");
+  let normalized = cleaned;
+
+  if (lastDot !== -1 && lastComma !== -1) {
+    if (lastComma > lastDot) {
+      // Chuẩn VN: 1.250.000,5
+      normalized = cleaned.replace(/\./g, "").replace(",", ".");
+    } else {
+      // Chuẩn US dán từ Excel: 1,250,000.5
+      normalized = cleaned.replace(/,/g, "");
+    }
+  } else if (lastComma !== -1) {
+    // Chỉ có dấu phẩy: nếu sau dấu phẩy cuối là đúng 3 chữ số & có nhiều dấu phẩy (hoặc >=4 chữ số tổng kiểu 1,000) -> vẫn phân biệt:
+    // Theo quy tắc VN: dấu phẩy (,) là số lẻ trừ khi có >= 2 dấu phẩy (vd 1,000,000)
+    const commaCount = (cleaned.match(/,/g) || []).length;
+    if (commaCount > 1) {
+      normalized = cleaned.replace(/,/g, "");
+    } else {
+      normalized = cleaned.replace(",", ".");
+    }
+  } else if (lastDot !== -1) {
+    // Chỉ có dấu chấm: theo quy tắc VN dấu chấm (.) là phân cách hàng ngàn
+    const dotCount = (cleaned.match(/\./g) || []).length;
+    const afterDot = cleaned.slice(lastDot + 1);
+    if (dotCount > 1 || afterDot.length === 3) {
+      normalized = cleaned.replace(/\./g, "");
+    } else {
+      // Số JS nội bộ truyền vào (vd "4.8" hoặc "12.5")
+      normalized = cleaned;
+    }
+  }
+
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Định dạng hiển thị trong ô nhập liệu (input) theo chuẩn VN:
+ * - Hàng ngàn phân cách bằng dấu chấm (.)
+ * - Phần lẻ (nếu allowDecimal) phân cách bằng dấu phẩy (,)
+ */
+export function formatNumberInputVN(
+  raw: string | number | null | undefined,
+  allowDecimal = false
+): string {
+  if (raw === null || raw === undefined || raw === "") return "";
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return "";
+    return formatNumberVN(raw, allowDecimal ? 4 : 0);
+  }
+
+  const str = String(raw).trim();
+  if (!str) return "";
+
+  if (!allowDecimal) {
+    const digits = str.replace(/[^\d]/g, "");
+    if (!digits) return "";
+    const stripped = digits.replace(/^0+(?=\d)/, "");
+    return stripped.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  }
+
+  // Cho phép số lẻ dùng dấu phẩy (,)
+  // Nếu đầu vào là chuỗi số chuẩn JS từ state (vd "1250.5") -> đổi dấu '.' thập phân thành ','
+  let working = str.replace(/[^\d.,]/g, "");
+  if (!working) return "";
+
+  if (working.includes(",")) {
+    working = working.replace(/\./g, "");
+  } else {
+    const dotCount = (working.match(/\./g) || []).length;
+    const lastDot = working.lastIndexOf(".");
+    if (dotCount === 1 && working.slice(lastDot + 1).length !== 3) {
+      working = working.replace(".", ",");
+    } else {
+      working = working.replace(/\./g, "");
+    }
+  }
+
+  const hasComma = working.includes(",");
+  const [rawInt, ...restDec] = working.split(",");
+  const intDigits = rawInt.replace(/^0+(?=\d)/, "") || (hasComma ? "0" : "");
+  const formattedInt = intDigits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  if (!hasComma) return formattedInt;
+  const decDigits = restDec.join("").replace(/[^\d]/g, "");
+  return `${formattedInt},${decDigits}`;
+}
+
 export function formatVnd(amount: number | string | null | undefined): string {
   const num = Number(amount || 0);
-  return new Intl.NumberFormat("vi-VN").format(Math.round(num)) + "₫";
+  return `${formatNumberVN(Math.round(num), 0)}₫`;
 }
 
 export function formatDateVN(dateStr: string | Date | null | undefined): string {

@@ -33,6 +33,7 @@ import { useCart } from "@/hooks/useCart";
 import {
   calcDiscountPercent,
   extractYoutubeId,
+  formatNumberVN,
   formatDateVN,
   formatVnd,
   getEffectivePrice,
@@ -367,7 +368,7 @@ export function ProductDetailClient({
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
             <span className="inline-flex items-center gap-1 font-bold text-amber-500">
               <Star className="w-4 h-4 fill-amber-400" />
-              {avgRating} ({reviews.length} đánh giá)
+              {formatNumberVN(avgRating, 1)} ({reviews.length} đánh giá)
             </span>
             <span>•</span>
             <span>
@@ -725,7 +726,7 @@ export function ProductDetailClient({
               Đánh giá thực tế từ khách hàng
             </h2>
             <p className="text-xs sm:text-sm text-slate-500">
-              Trung bình <b>{avgRating}/5 sao</b> ({reviews.length} nhận xét đã xác
+              Trung bình <b>{formatNumberVN(avgRating, 1)}/5 sao</b> ({reviews.length} nhận xét đã xác
               thực)
             </p>
           </div>

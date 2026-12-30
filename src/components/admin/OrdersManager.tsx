@@ -24,6 +24,7 @@ import {
   OrderLineRowsEditor,
   type DraftOrderLine,
 } from "@/components/admin/OrderLineRowsEditor";
+import { VnNumberInput } from "@/components/shared/VnNumberInput";
 import { formatDateTimeVN, formatVnd } from "@/lib/format";
 
 const NON_DEVICE_LINE_RE =
@@ -2241,24 +2242,22 @@ export function OrdersManager({
                 <label className="text-xs font-bold text-slate-600">
                   Phí vận chuyển (đ)
                 </label>
-                <input
-                  type="number"
-                  min={0}
+                <VnNumberInput
                   value={editShipping}
-                  onChange={(e) => setEditShipping(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  onValueChange={(str) => setEditShipping(str || "0")}
+                  placeholder="0"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
                 />
               </div>
               <div>
                 <label className="text-xs font-bold text-slate-600">
                   Giảm giá / Chiết khấu (đ)
                 </label>
-                <input
-                  type="number"
-                  min={0}
+                <VnNumberInput
                   value={editDiscount}
-                  onChange={(e) => setEditDiscount(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  onValueChange={(str) => setEditDiscount(str || "0")}
+                  placeholder="0"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
                 />
               </div>
               <div className="flex flex-col justify-end p-2.5 rounded-xl bg-red-50 border border-red-100 text-right">
@@ -2508,14 +2507,11 @@ export function OrdersManager({
                       )}
                     </div>
                   </div>
-                  <input
+                  <VnNumberInput
                     required
-                    type="number"
-                    min={1000}
-                    step={1000}
                     value={recAmount}
-                    onChange={(e) => setRecAmount(e.target.value)}
-                    placeholder="VD: 3000000"
+                    onValueChange={(str) => setRecAmount(str)}
+                    placeholder="VD: 3.000.000"
                     className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-extrabold text-brand-700"
                   />
                 </div>

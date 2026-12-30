@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useCart } from "@/hooks/useCart";
+import { formatVnd } from "@/lib/format";
 import type { CategoryNode, PublicSettings } from "@/types/database";
 
 const NAV_LINKS = [
@@ -74,8 +75,7 @@ export function StorefrontHeader({
             </span>
             <span className="text-slate-500">|</span>
             <span>
-              Miễn phí ship đơn từ{" "}
-              {new Intl.NumberFormat("vi-VN").format(settings.freeship_threshold)}₫
+              Miễn phí ship đơn từ {formatVnd(settings.freeship_threshold)}
             </span>
           </div>
           <div className="flex items-center gap-4">

@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { VnNumberInput } from "@/components/shared/VnNumberInput";
 import type {
   Profile,
   ServiceTicket,
@@ -568,17 +569,16 @@ export function TicketsManager({
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       Báo giá công + linh kiện (VNĐ)
                     </label>
-                    <input
-                      type="number"
-                      min={0}
+                    <VnNumberInput
                       value={editing.fee_amount}
-                      onChange={(e) =>
+                      onValueChange={(_, num) =>
                         setEditing({
                           ...editing,
-                          fee_amount: Number(e.target.value || 0),
+                          fee_amount: num,
                         })
                       }
-                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+                      placeholder="VD: 350.000"
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
                     />
                   </div>
                   <div className="flex items-end gap-2">
@@ -862,17 +862,16 @@ export function TicketsManager({
                 <label className="text-xs font-bold text-slate-600">
                   Dự kiến chi phí (VNĐ)
                 </label>
-                <input
-                  type="number"
-                  min={0}
+                <VnNumberInput
                   value={createForm.fee_amount}
-                  onChange={(e) =>
+                  onValueChange={(_, num) =>
                     setCreateForm({
                       ...createForm,
-                      fee_amount: Number(e.target.value || 0),
+                      fee_amount: num,
                     })
                   }
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+                  placeholder="VD: 350.000"
+                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
                 />
               </div>
             </div>

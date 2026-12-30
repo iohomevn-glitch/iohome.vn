@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { VnNumberInput } from "@/components/shared/VnNumberInput";
 import type {
   Profile,
   PublicSettings,
@@ -533,33 +534,28 @@ export function ReceiptsManager({
                     }
                     className="col-span-6 px-2.5 py-2 rounded-lg border border-slate-200 text-xs"
                   />
-                  <input
-                    type="number"
-                    min={1}
+                  <VnNumberInput
                     value={line.qty}
-                    onChange={(e) =>
+                    onValueChange={(_, num) =>
                       setLineItems((prev) =>
                         prev.map((x, i) =>
-                          i === idx ? { ...x, qty: Number(e.target.value || 1) } : x
+                          i === idx ? { ...x, qty: Math.max(1, num || 1) } : x
                         )
                       )
                     }
-                    className="col-span-2 px-2 py-2 rounded-lg border border-slate-200 text-xs"
+                    className="col-span-2 px-2 py-2 rounded-lg border border-slate-200 text-xs text-center font-bold"
                   />
-                  <input
-                    type="number"
-                    min={0}
+                  <VnNumberInput
                     value={line.unit_price}
-                    onChange={(e) =>
+                    onValueChange={(_, num) =>
                       setLineItems((prev) =>
                         prev.map((x, i) =>
-                          i === idx
-                            ? { ...x, unit_price: Number(e.target.value || 0) }
-                            : x
+                          i === idx ? { ...x, unit_price: num } : x
                         )
                       )
                     }
-                    className="col-span-3 px-2 py-2 rounded-lg border border-slate-200 text-xs"
+                    placeholder="VD: 500.000"
+                    className="col-span-3 px-2 py-2 rounded-lg border border-slate-200 text-xs font-semibold"
                   />
                   <button
                     type="button"

@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { Search, Trash2, X } from "lucide-react";
 import type { Product } from "@/types/database";
 import { formatVnd } from "@/lib/format";
+import { VnNumberInput } from "@/components/shared/VnNumberInput";
 
 export interface DraftOrderLine {
   id?: string;
@@ -205,17 +206,13 @@ export function OrderLineRowsEditor({
                 placeholder="Tên SP / Phụ kiện *"
                 className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium"
               />
-              <input
+              <VnNumberInput
                 required
-                type="number"
-                min={1}
                 value={line.quantity}
-                onChange={(e) =>
+                onValueChange={(_, num) =>
                   onChange((prev) =>
                     prev.map((row, i) =>
-                      i === idx
-                        ? { ...row, quantity: Number(e.target.value) || 1 }
-                        : row
+                      i === idx ? { ...row, quantity: Math.max(1, num || 1) } : row
                     )
                   )
                 }
@@ -223,20 +220,19 @@ export function OrderLineRowsEditor({
                 placeholder="SL"
                 className="w-16 shrink-0 px-1.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-center font-bold"
               />
-              <input
-                type="number"
-                min={0}
+              <VnNumberInput
                 value={line.unit_price}
-                onChange={(e) =>
+                emptyWhenZero
+                onValueChange={(str) =>
                   onChange((prev) =>
                     prev.map((row, i) =>
-                      i === idx ? { ...row, unit_price: e.target.value } : row
+                      i === idx ? { ...row, unit_price: str } : row
                     )
                   )
                 }
                 title="Đơn giá (bỏ trống = 0đ)"
                 placeholder="Đơn giá (0đ)"
-                className="w-28 shrink-0 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                className="w-32 shrink-0 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-right"
               />
               <button
                 type="button"
