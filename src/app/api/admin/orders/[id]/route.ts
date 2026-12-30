@@ -28,6 +28,83 @@ export async function PATCH(
       return NextResponse.json({ error: "Không tìm thấy đơn hàng." }, { status: 404 });
     }
 
+    // Thêm sản phẩm / phụ kiện bán kèm vào đơn hàng / PO có sẵn
+    if (body.action === "add_items") {
+      if (order.status === "void") {
+        return NextResponse.json(
+          { error: "Đơn hàng đã bị void, không thể thêm sản phẩm." },
+          { status: 400 }
+        );
+      }
+      const rawNew: {
+        product_id?: string | null;
+        product_name?: string;
+        variant_name?: string | null;
+        quantity?: number | string;
+        unit_price?: number | string;
+      }[] = Array.isArray(body.items) ? body.items : [];
+
+      const validNew = rawNew
+        .map((it) => ({
+          order_id: order.id,
+          product_id: it.product_id ? String(it.product_id) : null,
+          variant_id: null,
+          product_name: String(it.product_name || "").trim(),
+          variant_name: String(it.variant_name || "").trim() || null,
+          quantity: Math.max(1, Number(it.quantity) || 1),
+          unit_price: Math.max(0, Number(it.unit_price) || 0),
+          is_addon: true,
+        }))
+        .filter((it) => it.product_name.length > 0);
+
+      if (validNew.length === 0) {
+        return NextResponse.json(
+          { error: "Vui lòng nhập ít nhất 1 tên sản phẩm / phụ kiện cần thêm." },
+          { status: 400 }
+        );
+      }
+
+      const { error: insErr } = await supabase
+        .from("order_items")
+        .insert(validNew);
+      if (insErr) {
+        return NextResponse.json({ error: insErr.message }, { status: 400 });
+      }
+
+      // Tính lại tổng tiền đơn hàng từ toàn bộ order_items
+      const { data: allItems } = await supabase
+        .from("order_items")
+        .select("*")
+        .eq("order_id", order.id);
+
+      const newSubtotal = (allItems || []).reduce(
+        (sum, it) => sum + Number(it.unit_price || 0) * Number(it.quantity || 1),
+        0
+      );
+      const newTotal = Math.max(
+        0,
+        newSubtotal -
+          Number(order.discount_amount || 0) +
+          Number(order.shipping_fee || 0)
+      );
+
+      const { data: updated, error: updErr } = await supabase
+        .from("orders")
+        .update({ subtotal: newSubtotal, total_amount: newTotal })
+        .eq("id", order.id)
+        .select("*")
+        .single();
+
+      if (updErr) {
+        return NextResponse.json({ error: updErr.message }, { status: 400 });
+      }
+
+      return NextResponse.json({
+        order: { ...updated, items: allItems || [] },
+        message: `Đã thêm ${validNew.length} sản phẩm/phụ kiện vào đơn ${order.order_code}!`,
+      });
+    }
+
     // Soft-void đơn hàng (tuyệt đối không xóa cứng)
     if (body.action === "void") {
       const voidNote = String(body.void_note || "").trim();

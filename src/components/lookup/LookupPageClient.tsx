@@ -73,7 +73,7 @@ interface LookupOrderItem {
   district: string;
   ward: string;
   payment_method: string;
-  total_amount: number;
+  total_amount: number | null;
   shipping_carrier: string | null;
   tracking_code: string | null;
   status: string;
@@ -83,7 +83,7 @@ interface LookupOrderItem {
     product_name: string;
     variant_name: string | null;
     quantity: number;
-    unit_price: number;
+    unit_price: number | null;
   }[];
 }
 
@@ -135,6 +135,7 @@ export function LookupPageClient({
   const [warranties, setWarranties] = useState<LookupWarrantyItem[]>([]);
   const [orders, setOrders] = useState<LookupOrderItem[]>([]);
   const [poOrders, setPoOrders] = useState<LookupPoOrderItem[]>([]);
+  const [canViewPrices, setCanViewPrices] = useState(false);
   const [zoomImg, setZoomImg] = useState<string | null>(null);
 
   // State tab Kích hoạt bảo hành điện tử (Email OTP)
@@ -224,6 +225,7 @@ export function LookupPageClient({
         } else {
           setOrders(data.orders || []);
           setPoOrders(data.po_orders || []);
+          setCanViewPrices(Boolean(data.can_view_prices));
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Lỗi tra cứu.");
@@ -729,7 +731,7 @@ export function LookupPageClient({
                   className="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50/40"
                 >
                   <div className="p-4 sm:p-5 bg-white space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0 flex-1">
                         {w.product_image_url && (
                           /* eslint-disable-next-line @next/next/no-img-element */
@@ -739,42 +741,57 @@ export function LookupPageClient({
                             className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-slate-200 bg-slate-50 shrink-0"
                           />
                         )}
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono font-extrabold text-brand-700 bg-brand-50 px-2.5 py-1 rounded-lg text-sm">
+                            <span className="font-mono font-extrabold text-brand-700 bg-brand-50 px-2.5 py-1 rounded-lg text-xs sm:text-sm whitespace-nowrap">
                               UID: {w.uid}
                             </span>
-                            {w.brand && w.brand !== "iohome" && (
-                              <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold uppercase">
-                                {w.brand === "aivision" ? "AI VISION" : "SEFORT"}
+                            {w.brand === "aivision" && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-white border border-slate-200 shadow-2xs">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src="/logos/aivision.png"
+                                  alt="AI VISION"
+                                  className="h-5 w-auto object-contain"
+                                />
+                              </span>
+                            )}
+                            {w.brand === "sefort" && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-white border border-slate-200 shadow-2xs">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src="/logos/sefort.png"
+                                  alt="SEFORT"
+                                  className="h-5 w-auto object-contain"
+                                />
                               </span>
                             )}
                             {w.remaining.badgeVariant === "pending" && (
-                              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold">
-                                <Clock className="w-3.5 h-3.5" />
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold whitespace-nowrap">
+                                <Clock className="w-3.5 h-3.5 shrink-0" />
                                 {w.remaining.label}
                               </span>
                             )}
                             {w.remaining.badgeVariant === "active" && (
-                              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold">
-                                <ShieldCheck className="w-3.5 h-3.5" />
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold whitespace-nowrap">
+                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                                 {w.remaining.label}
                               </span>
                             )}
                             {w.remaining.badgeVariant === "expired" && (
-                              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-red-100 text-red-700 text-xs font-extrabold">
-                                <ShieldAlert className="w-3.5 h-3.5" />
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-100 text-red-700 text-xs font-extrabold whitespace-nowrap">
+                                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                                 Đã hết hạn bảo hành
                               </span>
                             )}
                             {w.remaining.badgeVariant === "swapped" && (
-                              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold">
-                                <ArrowLeftRight className="w-3.5 h-3.5" />
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold whitespace-nowrap">
+                                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
                                 Đã đổi mới 1-1
                               </span>
                             )}
                           </div>
-                          <h3 className="font-extrabold text-base sm:text-lg text-slate-900 mt-2">
+                          <h3 className="font-extrabold text-base sm:text-lg text-slate-900 mt-2 break-words">
                             {w.product_name}
                           </h3>
                           {w.product_description && (
@@ -794,7 +811,7 @@ export function LookupPageClient({
                         </div>
                       </div>
 
-                      <div className="text-xs text-slate-600 sm:text-right space-y-0.5">
+                      <div className="text-xs text-slate-600 pt-2 border-t border-slate-100 sm:pt-0 sm:border-t-0 sm:text-right sm:shrink-0 space-y-0.5">
                         <div>
                           Khách hàng: <b>{w.customer_name}</b>
                           {w.phone ? ` (${w.phone})` : ""}
@@ -1113,26 +1130,39 @@ export function LookupPageClient({
                         {o.items.map((item) => (
                           <div
                             key={item.id}
-                            className="flex justify-between text-xs text-slate-700"
+                            className="flex justify-between gap-2 text-xs text-slate-700"
                           >
                             <span>
                               {item.product_name}
                               {item.variant_name
                                 ? ` (${item.variant_name})`
                                 : ""}{" "}
-                              ×{item.quantity}
+                              <b>×{item.quantity}</b>
                             </span>
-                            <span className="font-semibold">
-                              {formatVnd(item.unit_price * item.quantity)}
-                            </span>
+                            {canViewPrices &&
+                              item.unit_price !== null &&
+                              item.unit_price > 0 && (
+                                <span className="font-semibold shrink-0">
+                                  {formatVnd(item.unit_price * item.quantity)}
+                                </span>
+                              )}
                           </div>
                         ))}
-                        <div className="flex justify-between text-sm font-extrabold text-slate-900 pt-1.5">
-                          <span>Tổng cộng</span>
-                          <span className="text-red-600">
-                            {formatVnd(o.total_amount)}
-                          </span>
-                        </div>
+                        {canViewPrices &&
+                          o.total_amount !== null &&
+                          o.total_amount > 0 && (
+                            <div className="flex justify-between text-sm font-extrabold text-slate-900 pt-1.5 border-t border-slate-100">
+                              <span className="inline-flex items-center gap-1.5">
+                                Tổng cộng
+                                <span className="px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 text-[10px] font-bold">
+                                  Chỉ Admin thấy
+                                </span>
+                              </span>
+                              <span className="text-red-600">
+                                {formatVnd(o.total_amount)}
+                              </span>
+                            </div>
+                          )}
                       </div>
                     </div>
                   );

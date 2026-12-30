@@ -1,4 +1,5 @@
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { requireAdmin } from "@/lib/supabase/auth";
 import {
   maskCustomerName,
   maskPhoneStrict,
@@ -67,6 +68,14 @@ export async function GET(request: Request) {
         );
       }
 
+      // Chỉ Admin đang đăng nhập mới được thấy giá bán khi tra cứu; khách/thợ/người ngoài khóa tuyệt đối
+      let isAdminViewer = false;
+      try {
+        isAdminViewer = Boolean(await requireAdmin());
+      } catch {
+        isAdminViewer = false;
+      }
+
       const [{ data: orders }, { data: batchRows }] = await Promise.all([
         supabase
           .from("orders")
@@ -91,11 +100,32 @@ export async function GET(request: Request) {
           .limit(100),
       ]);
 
-      const safeOrders = (orders || []).map((o) => ({
-        ...o,
-        customer_name: maskCustomerName(o.customer_name),
-        phone: maskPhoneStrict(o.phone),
-      }));
+      const safeOrders = (orders || []).map((o) => {
+        const rawItems = Array.isArray(o.items) ? o.items : [];
+        return {
+          id: o.id,
+          order_code: o.order_code,
+          customer_name: maskCustomerName(o.customer_name),
+          phone: maskPhoneStrict(o.phone),
+          province: o.province,
+          district: o.district,
+          ward: o.ward,
+          payment_method: o.payment_method,
+          shipping_carrier: o.shipping_carrier,
+          tracking_code: o.tracking_code,
+          status: o.status,
+          created_at: o.created_at,
+          // Khóa hoàn toàn giá bán cho mọi đối tượng không phải Admin
+          total_amount: isAdminViewer ? Number(o.total_amount || 0) : null,
+          items: rawItems.map((it) => ({
+            id: it.id,
+            product_name: it.product_name,
+            variant_name: it.variant_name,
+            quantity: it.quantity,
+            unit_price: isAdminViewer ? Number(it.unit_price || 0) : null,
+          })),
+        };
+      });
 
       // Gom nhóm thiết bị theo đúng mã PO khớp
       const batchMap = new Map<
@@ -156,6 +186,7 @@ export async function GET(request: Request) {
       }
 
       return jsonWithCors(request, {
+        can_view_prices: isAdminViewer,
         orders: safeOrders,
         po_orders: Array.from(batchMap.values()),
       });

@@ -102,6 +102,13 @@ export default async function AdminDashboardPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Link
+            href="/admin/reports"
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+          >
+            <TrendingUp className="w-4 h-4" />
+            Báo cáo & Xuất Excel
+          </Link>
+          <Link
             href="/admin/products"
             className="px-4 py-2 rounded-xl bg-accent-600 hover:bg-accent-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
           >

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  BarChart3,
   FileText,
   FolderTree,
   Image as ImageIcon,
@@ -31,6 +32,7 @@ const ADMIN_NAV: {
   exact?: boolean;
 }[] = [
   { href: "/admin", label: "Tổng quan", icon: LayoutDashboard, exact: true },
+  { href: "/admin/reports", label: "Báo cáo doanh thu", icon: BarChart3 },
   { href: "/admin/orders", label: "Đơn hàng", icon: ShoppingBag },
   { href: "/admin/tickets", label: "Phiếu kỹ thuật", icon: Wrench },
   { href: "/admin/receipts", label: "Phiếu thu", icon: Receipt },

@@ -5,16 +5,18 @@ import {
   Ban,
   Check,
   Copy,
+  Plus,
   QrCode,
   Receipt,
   Save,
   Search,
   Send,
+  Trash2,
   Truck,
   X,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import type { Order, OrderStatus } from "@/types/database";
+import type { Order, OrderStatus, Product } from "@/types/database";
 import { QrUidScanner } from "@/components/shared/QrUidScanner";
 import {
   formatDateTimeVN,
@@ -31,11 +33,20 @@ const ORDER_STATUSES: { value: OrderStatus; label: string; cls: string }[] = [
   { value: "void", label: "Soft-Void", cls: "bg-red-100 text-red-700" },
 ];
 
+interface DraftOrderLine {
+  product_id: string;
+  product_name: string;
+  quantity: number;
+  unit_price: string; // string để cho phép bỏ trống (= 0)
+}
+
 export function OrdersManager({
   initialOrders,
+  products = [],
   adminId,
 }: {
   initialOrders: Order[];
+  products?: Pick<Product, "id" | "sku" | "name" | "base_price" | "sale_price">[];
   adminId: string;
 }) {
   const [orders, setOrders] = useState<Order[]>(initialOrders);
@@ -56,6 +67,25 @@ export function OrdersManager({
     null
   );
   const [scannedUidsInSession, setScannedUidsInSession] = useState<string[]>([]);
+
+  // Modal Tạo đơn hàng thủ công / Đơn PO (hỗ trợ món bán kèm không có UID/SKU, giá bỏ trống)
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createCode, setCreateCode] = useState("");
+  const [createName, setCreateName] = useState("");
+  const [createPhone, setCreatePhone] = useState("");
+  const [createAddress, setCreateAddress] = useState("");
+  const [createNote, setCreateNote] = useState("");
+  const [createLines, setCreateLines] = useState<DraftOrderLine[]>([
+    { product_id: "", product_name: "", quantity: 1, unit_price: "" },
+  ]);
+  const [createBusy, setCreateBusy] = useState(false);
+
+  // Modal Thêm món vào Đơn / PO có sẵn
+  const [addItemsTarget, setAddItemsTarget] = useState<Order | null>(null);
+  const [extraLines, setExtraLines] = useState<DraftOrderLine[]>([
+    { product_id: "", product_name: "", quantity: 1, unit_price: "" },
+  ]);
+  const [addItemsBusy, setAddItemsBusy] = useState(false);
 
   const [carrierDrafts, setCarrierDrafts] = useState<
     Record<string, { carrier: string; tracking: string }>
@@ -176,15 +206,35 @@ export function OrdersManager({
             (cấm xóa cứng)
           </p>
         </div>
-        <div className="relative sm:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm mã đơn, SĐT, tên, mã vận đơn..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 sm:w-64">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Tìm mã đơn, PO, SĐT, tên..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setCreateOpen(true);
+              setCreateCode("");
+              setCreateName("");
+              setCreatePhone("");
+              setCreateAddress("");
+              setCreateNote("");
+              setCreateLines([
+                { product_id: "", product_name: "", quantity: 1, unit_price: "" },
+              ]);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-bold shadow-xs shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Tạo đơn / Đơn PO
+          </button>
         </div>
       </div>
 
@@ -377,6 +427,24 @@ export function OrdersManager({
                         <Copy className="w-3.5 h-3.5" />
                       )}
                       Copy giao hàng
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddItemsTarget(o);
+                        setExtraLines([
+                          {
+                            product_id: "",
+                            product_name: "",
+                            quantity: 1,
+                            unit_price: "",
+                          },
+                        ]);
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Thêm món
                     </button>
                     <button
                       type="button"
@@ -656,6 +724,433 @@ export function OrdersManager({
                 </ul>
               </div>
             )}
+          </form>
+        </div>
+      )}
+
+      {/* Modal Tạo đơn hàng thủ công / Đơn PO */}
+      {createOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setCreateBusy(true);
+              try {
+                const res = await fetch("/api/admin/orders", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    order_code: createCode,
+                    customer_name: createName,
+                    phone: createPhone,
+                    address_detail: createAddress,
+                    note: createNote,
+                    items: createLines.map((l) => ({
+                      product_id: l.product_id || null,
+                      product_name: l.product_name,
+                      quantity: l.quantity,
+                      unit_price: l.unit_price ? Number(l.unit_price) : 0,
+                    })),
+                  }),
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || "Tạo đơn thất bại.");
+                setOrders((prev) => [data.order as Order, ...prev]);
+                setCreateOpen(false);
+                alert(data.message);
+              } catch (err) {
+                alert(
+                  err instanceof Error ? err.message : "Lỗi tạo đơn / Đơn PO."
+                );
+              } finally {
+                setCreateBusy(false);
+              }
+            }}
+            className="bg-white rounded-3xl w-full max-w-2xl p-5 space-y-4 shadow-2xl my-auto"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-extrabold text-slate-900">
+                  Tạo đơn hàng thủ công / Đơn PO (Sỉ / Dự án / Zalo)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Hỗ trợ thêm sản phẩm & phụ kiện bán kèm không có UID/SKU. Đơn
+                  giá có thể bỏ trống (và luôn ẩn giá với khách khi tra cứu).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-bold text-slate-600">
+                  Mã đơn / Mã PO (để trống = tự sinh DH...)
+                </label>
+                <input
+                  value={createCode}
+                  onChange={(e) => setCreateCode(e.target.value.toUpperCase())}
+                  placeholder="VD: PO-20261225-002"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono uppercase"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">
+                  Số điện thoại khách hàng *
+                </label>
+                <input
+                  required
+                  type="tel"
+                  value={createPhone}
+                  onChange={(e) => setCreatePhone(e.target.value)}
+                  placeholder="09xxxxxxxx"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">
+                  Tên khách hàng / Đơn vị *
+                </label>
+                <input
+                  required
+                  value={createName}
+                  onChange={(e) => setCreateName(e.target.value)}
+                  placeholder="VD: PHAM CONG SON"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">
+                  Địa chỉ (tùy chọn)
+                </label>
+                <input
+                  value={createAddress}
+                  onChange={(e) => setCreateAddress(e.target.value)}
+                  placeholder="Địa chỉ giao hàng / công trình..."
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-slate-700">
+                  Danh sách sản phẩm & phụ kiện bán kèm *
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCreateLines((prev) => [
+                      ...prev,
+                      {
+                        product_id: "",
+                        product_name: "",
+                        quantity: 1,
+                        unit_price: "",
+                      },
+                    ])
+                  }
+                  className="text-xs font-bold text-brand-600 hover:underline inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Thêm dòng
+                </button>
+              </div>
+
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {createLines.map((line, idx) => (
+                  <div
+                    key={idx}
+                    className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-12 gap-2 items-center"
+                  >
+                    <select
+                      value={line.product_id}
+                      onChange={(e) => {
+                        const pid = e.target.value;
+                        const found = products.find((p) => p.id === pid);
+                        setCreateLines((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? {
+                                  ...row,
+                                  product_id: pid,
+                                  product_name: found
+                                    ? found.name
+                                    : row.product_name,
+                                }
+                              : row
+                          )
+                        );
+                      }}
+                      className="col-span-12 sm:col-span-4 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                    >
+                      <option value="">-- Nhập tay (Phụ kiện / Không SKU) --</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          [{p.sku}] {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      required
+                      value={line.product_name}
+                      onChange={(e) =>
+                        setCreateLines((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? { ...row, product_name: e.target.value }
+                              : row
+                          )
+                        )
+                      }
+                      placeholder="Tên SP / Phụ kiện *"
+                      className="col-span-12 sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                    />
+                    <input
+                      required
+                      type="number"
+                      min={1}
+                      value={line.quantity}
+                      onChange={(e) =>
+                        setCreateLines((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? { ...row, quantity: Number(e.target.value) || 1 }
+                              : row
+                          )
+                        )
+                      }
+                      placeholder="SL"
+                      className="col-span-4 sm:col-span-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-center font-bold"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={line.unit_price}
+                      onChange={(e) =>
+                        setCreateLines((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? { ...row, unit_price: e.target.value }
+                              : row
+                          )
+                        )
+                      }
+                      placeholder="Đơn giá (trống=0)"
+                      className="col-span-6 sm:col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={createLines.length <= 1}
+                      onClick={() =>
+                        setCreateLines((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="col-span-2 sm:col-span-1 p-1.5 text-red-500 hover:bg-red-50 rounded-lg disabled:opacity-30 flex justify-center"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <input
+              value={createNote}
+              onChange={(e) => setCreateNote(e.target.value)}
+              placeholder="Ghi chú đơn hàng (tùy chọn)"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+            />
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-bold"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={createBusy}
+                className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold disabled:opacity-50"
+              >
+                {createBusy ? "Đang lưu..." : "Tạo đơn / Đơn PO"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Thêm sản phẩm / phụ kiện vào Đơn / PO có sẵn */}
+      {addItemsTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setAddItemsBusy(true);
+              try {
+                const ok = await patchOrder(addItemsTarget.id, {
+                  action: "add_items",
+                  items: extraLines.map((l) => ({
+                    product_id: l.product_id || null,
+                    product_name: l.product_name,
+                    quantity: l.quantity,
+                    unit_price: l.unit_price ? Number(l.unit_price) : 0,
+                  })),
+                });
+                if (ok) setAddItemsTarget(null);
+              } finally {
+                setAddItemsBusy(false);
+              }
+            }}
+            className="bg-white rounded-3xl w-full max-w-xl p-5 space-y-4 shadow-2xl my-auto"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-extrabold text-slate-900">
+                  Thêm sản phẩm / phụ kiện vào đơn {addItemsTarget.order_code}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Dùng để bổ sung phụ kiện bán kèm không có UID/SKU (đơn giá có
+                  thể bỏ trống).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddItemsTarget(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              {extraLines.map((line, idx) => (
+                <div
+                  key={idx}
+                  className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-12 gap-2 items-center"
+                >
+                  <select
+                    value={line.product_id}
+                    onChange={(e) => {
+                      const pid = e.target.value;
+                      const found = products.find((p) => p.id === pid);
+                      setExtraLines((prev) =>
+                        prev.map((row, i) =>
+                          i === idx
+                            ? {
+                                ...row,
+                                product_id: pid,
+                                product_name: found
+                                  ? found.name
+                                  : row.product_name,
+                              }
+                            : row
+                        )
+                      );
+                    }}
+                    className="col-span-12 sm:col-span-4 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                  >
+                    <option value="">-- Nhập tay (Phụ kiện) --</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        [{p.sku}] {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    required
+                    value={line.product_name}
+                    onChange={(e) =>
+                      setExtraLines((prev) =>
+                        prev.map((row, i) =>
+                          i === idx
+                            ? { ...row, product_name: e.target.value }
+                            : row
+                        )
+                      )
+                    }
+                    placeholder="Tên SP / Phụ kiện *"
+                    className="col-span-12 sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                  />
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={line.quantity}
+                    onChange={(e) =>
+                      setExtraLines((prev) =>
+                        prev.map((row, i) =>
+                          i === idx
+                            ? { ...row, quantity: Number(e.target.value) || 1 }
+                            : row
+                        )
+                      )
+                    }
+                    className="col-span-4 sm:col-span-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-center font-bold"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={line.unit_price}
+                    onChange={(e) =>
+                      setExtraLines((prev) =>
+                        prev.map((row, i) =>
+                          i === idx
+                            ? { ...row, unit_price: e.target.value }
+                            : row
+                        )
+                      )
+                    }
+                    placeholder="Giá (trống=0)"
+                    className="col-span-6 sm:col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={extraLines.length <= 1}
+                    onClick={() =>
+                      setExtraLines((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="col-span-2 sm:col-span-1 p-1.5 text-red-500 hover:bg-red-50 rounded-lg disabled:opacity-30 flex justify-center"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() =>
+                  setExtraLines((prev) => [
+                    ...prev,
+                    {
+                      product_id: "",
+                      product_name: "",
+                      quantity: 1,
+                      unit_price: "",
+                    },
+                  ])
+                }
+                className="text-xs font-bold text-brand-600 hover:underline inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Thêm dòng nữa
+              </button>
+              <button
+                type="submit"
+                disabled={addItemsBusy}
+                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-50"
+              >
+                {addItemsBusy ? "Đang lưu..." : "Lưu thêm vào đơn"}
+              </button>
+            </div>
           </form>
         </div>
       )}
