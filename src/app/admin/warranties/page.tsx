@@ -28,7 +28,7 @@ export default async function AdminWarrantiesPage() {
       .limit(150),
     supabase
       .from("products")
-      .select("id, sku, name, warranty_months")
+      .select("id, sku, slug, name, warranty_months")
       .eq("is_active", true)
       .order("name", { ascending: true }),
     supabase
@@ -45,7 +45,7 @@ export default async function AdminWarrantiesPage() {
       products={
         (productsRes.data || []) as Pick<
           Product,
-          "id" | "sku" | "name" | "warranty_months"
+          "id" | "sku" | "slug" | "name" | "warranty_months"
         >[]
       }
       currentProfile={session.profile}

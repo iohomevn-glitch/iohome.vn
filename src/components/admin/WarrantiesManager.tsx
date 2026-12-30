@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowLeftRight,
   Calendar,
   Clock,
   Database,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   KeyRound,
   Mail,
@@ -54,7 +56,7 @@ export function WarrantiesManager({
 }: {
   initialWarranties: DeviceWarranty[];
   initialCatalog: UidSkuCatalogItem[];
-  products: Pick<Product, "id" | "sku" | "name" | "warranty_months">[];
+  products: Pick<Product, "id" | "sku" | "slug" | "name" | "warranty_months">[];
   currentProfile: Profile;
 }) {
   const isAdmin = currentProfile.role === "admin";
@@ -180,6 +182,45 @@ export function WarrantiesManager({
     () => list.filter((w) => w.status === "pending").length,
     [list]
   );
+
+  // Map slug sản phẩm trên sàn/web (khớp theo product_id, Danh mục SKU Tem, hoặc [SKU] trong tên SP)
+  const productSlugResolvers = useMemo(() => {
+    const byId = new Map<string, string>();
+    const bySku = new Map<string, string>();
+    for (const p of products) {
+      if (p.slug) {
+        byId.set(p.id, p.slug);
+        if (p.sku) bySku.set(p.sku.trim().toUpperCase(), p.slug);
+      }
+    }
+    const bySerialSku = new Map<string, string>();
+    for (const c of catalogItems) {
+      const slug = c.product?.slug || (c.product_id ? byId.get(c.product_id) : undefined);
+      if (slug && c.serial_sku) {
+        bySerialSku.set(c.serial_sku.trim().toUpperCase(), slug);
+      }
+    }
+    return { byId, bySku, bySerialSku };
+  }, [products, catalogItems]);
+
+  function resolveProductSlug(w: DeviceWarranty): string | null {
+    if (w.product_id) {
+      const s = productSlugResolvers.byId.get(w.product_id);
+      if (s) return s;
+    }
+    if (w.serial_sku) {
+      const s = productSlugResolvers.bySerialSku.get(
+        w.serial_sku.trim().toUpperCase()
+      );
+      if (s) return s;
+    }
+    const skuMatch = w.product_name.match(/\[([A-Za-z0-9._-]+)\]/);
+    if (skuMatch) {
+      const s = productSlugResolvers.bySku.get(skuMatch[1].trim().toUpperCase());
+      if (s) return s;
+    }
+    return null;
+  }
 
   const resolveUidAutofill = useCallback(
     async (rawCode: string) => {
@@ -1357,9 +1398,13 @@ export function WarrantiesManager({
                   >
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono font-extrabold text-brand-700 text-sm">
+                        <Link
+                          href={`/admin/warranties/${w.id}`}
+                          className="font-mono font-extrabold text-brand-700 hover:text-brand-800 underline decoration-brand-300 underline-offset-2 text-sm inline-flex items-center gap-1"
+                          title="Xem chi tiết lịch sử bảo hành, mua hàng & khách hàng"
+                        >
                           {w.uid}
-                        </span>
+                        </Link>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${bBadge.cls}`}
                         >
@@ -1398,7 +1443,21 @@ export function WarrantiesManager({
                       </div>
 
                       <div className="text-sm font-bold text-slate-900">
-                        {w.product_name}
+                        {(() => {
+                          const slug = resolveProductSlug(w);
+                          if (!slug) return w.product_name;
+                          return (
+                            <Link
+                              href={`/san-pham/${slug}`}
+                              target="_blank"
+                              className="hover:text-brand-700 underline decoration-slate-300 hover:decoration-brand-500 underline-offset-2 inline-flex items-center gap-1"
+                              title="Mở trang sản phẩm trên web"
+                            >
+                              <span>{w.product_name}</span>
+                              <ExternalLink className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+                            </Link>
+                          );
+                        })()}
                       </div>
 
                       <div className="text-xs text-slate-500 flex flex-wrap gap-x-2 gap-y-0.5">
