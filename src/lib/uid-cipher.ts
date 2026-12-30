@@ -399,3 +399,114 @@ export function unmask12(codeInput: string, secretKeyHex: string): UnmaskResult 
     },
   };
 }
+
+export interface DecodedCameraSpecs {
+  serial: string;
+  serialSku: string;
+  nhomCode: string;
+  nhomLabel: string;
+  loaiCode: string;
+  loaiLabel: string;
+  spCode: string;
+  isRotate360: boolean;
+  hasDualLight: boolean;
+  hasOnvif: boolean;
+  hasPoe: boolean;
+  powerVoltage: "5V" | "12V";
+  shellCode: string | null;
+  sequenceNo: string;
+  manufactureCode: string; // VD: D359
+  manufactureYear: number;
+  manufactureJulianDay: number;
+  manufactureDateFormatted: string; // DD/MM/YYYY
+}
+
+const CAMERA_GROUP_MAP: Record<string, string> = {
+  "02": "Camera",
+};
+
+const CAMERA_TYPE_MAP: Record<string, string> = {
+  "01": "Camera Trong nhà",
+  "02": "Camera Ngoài trời",
+  "03": "Camera Converter",
+};
+
+/**
+ * Giải mã chi tiết thông số kỹ thuật & ngày xuất xưởng từ Serial gốc 18 hoặc 21 ký tự
+ * (Chỉ dùng hiển thị nội bộ phía Admin, KHÔNG trả ra API công khai).
+ * Quy ước:
+ * - Nhóm (2): 02 = Camera
+ * - Loại (2): 01 = Trong nhà, 02 = Ngoài trời, 03 = Camera Converter
+ * - SP (2): 01..99
+ * - 4 cờ: [0]=Xoay 360 (1=Xoay/0=Cố định), [1]=Dual Light, [2]=ONVIF, [3]=PoE
+ * - Nguồn (2): 05 = 5V, 12 = 12V
+ * - Mã vỏ (3, tùy chọn): [A-Z][00-99]
+ * - Đuôi (6): STT(2) + Năm(A=2023..D=2026..) + Ngày Julian(001..366)
+ */
+export function parseIohomeSerialSpecs(
+  serialInput: string | null | undefined
+): DecodedCameraSpecs | null {
+  const s = String(serialInput || "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
+  if (s.length !== 18 && s.length !== 21) return null;
+
+  const hasVo = s.length === 21;
+  const skuLen = hasVo ? 15 : 12;
+  const sku = s.slice(0, skuLen);
+  const tail6 = s.slice(skuLen);
+
+  if (!/^\d{12}$/.test(sku.slice(0, 12))) return null;
+  if (hasVo && !/^[A-Z]\d{2}$/.test(sku.slice(12, 15))) return null;
+  if (!/^\d{2}[A-Z]\d{3}$/.test(tail6)) return null;
+
+  const flags = sku.slice(6, 10);
+  if (!/^[01]{4}$/.test(flags)) return null;
+
+  const nguonRaw = sku.slice(10, 12);
+  if (nguonRaw !== "05" && nguonRaw !== "12") return null;
+
+  const nhomCode = sku.slice(0, 2);
+  const loaiCode = sku.slice(2, 4);
+  const spCode = sku.slice(4, 6);
+  const shellCode = hasVo ? sku.slice(12, 15) : null;
+
+  const sequenceNo = tail6.slice(0, 2);
+  const yearLetter = tail6.slice(2, 3);
+  const julianDay = Number(tail6.slice(3, 6));
+  if (!Number.isInteger(julianDay) || julianDay < 1 || julianDay > 366) {
+    return null;
+  }
+
+  // A = 2023, B = 2024, C = 2025, D = 2026, E = 2027...
+  const manufactureYear = 2023 + (yearLetter.charCodeAt(0) - 65);
+  const mfgDate = new Date(Date.UTC(manufactureYear, 0, julianDay));
+  const dd = String(mfgDate.getUTCDate()).padStart(2, "0");
+  const mm = String(mfgDate.getUTCMonth() + 1).padStart(2, "0");
+  const yyyy = mfgDate.getUTCFullYear();
+
+  return {
+    serial: s,
+    serialSku: sku,
+    nhomCode,
+    nhomLabel: CAMERA_GROUP_MAP[nhomCode] || `Nhóm ${nhomCode}`,
+    loaiCode,
+    loaiLabel:
+      nhomCode === "02"
+        ? CAMERA_TYPE_MAP[loaiCode] || `Loại ${loaiCode}`
+        : `Loại ${loaiCode}`,
+    spCode,
+    isRotate360: flags[0] === "1",
+    hasDualLight: flags[1] === "1",
+    hasOnvif: flags[2] === "1",
+    hasPoe: flags[3] === "1",
+    powerVoltage: nguonRaw === "05" ? "5V" : "12V",
+    shellCode,
+    sequenceNo,
+    manufactureCode: `${yearLetter}${tail6.slice(3, 6)}`,
+    manufactureYear,
+    manufactureJulianDay: julianDay,
+    manufactureDateFormatted: `${dd}/${mm}/${yyyy}`,
+  };
+}

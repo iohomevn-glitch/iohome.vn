@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   Calendar,
+  Cpu,
   ExternalLink,
   Mail,
   MapPin,
@@ -23,6 +24,7 @@ import {
   resolveWarrantyProductsMap,
 } from "@/lib/warranty-service";
 import { calculateWarrantyRemaining } from "@/lib/warranty";
+import { parseIohomeSerialSpecs } from "@/lib/uid-cipher";
 import { formatDateTimeVN, formatDateVN, formatVnd } from "@/lib/format";
 import type {
   DeviceWarranty,
@@ -241,6 +243,19 @@ export default async function AdminWarrantyDetailPage({
     warranty.status,
     warranty.auto_activate_at
   );
+  const serialSpecs = isAdmin
+    ? parseIohomeSerialSpecs(warranty.decoded_serial || warranty.uid)
+    : null;
+  const shellMaterialHint = (() => {
+    const txt = `${warranty.product_name} ${prodMeta?.product_description || ""}`.toLowerCase();
+    if (txt.includes("kim loại") || txt.includes("sắt sơn") || txt.includes("nhôm")) {
+      return "Vỏ kim loại";
+    }
+    if (txt.includes("vỏ nhựa") || txt.includes("nhựa abs")) {
+      return "Vỏ nhựa";
+    }
+    return null;
+  })();
   const bBadge =
     BRAND_LABEL[(warranty.brand as WarrantyBrand) || "iohome"] ||
     BRAND_LABEL.iohome;
@@ -404,6 +419,108 @@ export default async function AdminWarrantyDetailPage({
             </div>
           </div>
         </div>
+
+        {/* Thông số xuất xưởng & phần cứng giải mã từ Serial (CHỈ ADMIN) */}
+        {isAdmin && serialSpecs && (
+          <div className="p-3.5 rounded-2xl bg-slate-900 text-slate-100 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-cyan-300 flex items-center gap-1.5">
+                <Cpu className="w-4 h-4" />
+                Thông số xuất xưởng & phần cứng (Giải mã Serial — Chỉ Admin)
+              </div>
+              <span className="text-[11px] font-mono text-slate-400">
+                UID máy: <b className="text-white">{warranty.uid}</b>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-[11px] text-slate-400">Ngày xuất xưởng</div>
+                <div className="font-extrabold text-amber-300 mt-0.5">
+                  {serialSpecs.manufactureDateFormatted}
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono">
+                  Mã {serialSpecs.manufactureCode} • Máy #{serialSpecs.sequenceNo}
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-[11px] text-slate-400">Loại thiết bị</div>
+                <div className="font-extrabold text-white mt-0.5">
+                  {serialSpecs.loaiLabel}
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono">
+                  {serialSpecs.nhomLabel} ({serialSpecs.nhomCode}-{serialSpecs.loaiCode}-{serialSpecs.spCode})
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-[11px] text-slate-400">Kiểu lắp & Nguồn</div>
+                <div className="font-extrabold text-white mt-0.5">
+                  {serialSpecs.isRotate360 ? "Xoay 360°" : "Cố định"} •{" "}
+                  {serialSpecs.powerVoltage}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {serialSpecs.hasPoe ? "Có cấp nguồn PoE" : "Không PoE"}
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-[11px] text-slate-400">Vỏ & Tính năng</div>
+                <div className="font-extrabold text-white mt-0.5">
+                  {serialSpecs.shellCode
+                    ? `Vỏ ${serialSpecs.shellCode}${
+                        shellMaterialHint ? ` (${shellMaterialHint})` : ""
+                      }`
+                    : shellMaterialHint || "Chưa gán mã vỏ"}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {serialSpecs.hasDualLight ? "Dual Light" : "Không Dual Light"} •{" "}
+                  {serialSpecs.hasOnvif ? "ONVIF" : "Không ONVIF"}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px] font-bold">
+              <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200">
+                {serialSpecs.loaiLabel}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-white/10 text-white">
+                {serialSpecs.isRotate360 ? "Xoay 360°" : "Cố định"}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full ${
+                  serialSpecs.hasPoe
+                    ? "bg-emerald-500/25 text-emerald-200"
+                    : "bg-white/10 text-slate-300"
+                }`}
+              >
+                {serialSpecs.hasPoe ? "✓ Có PoE" : "Không PoE"}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full ${
+                  serialSpecs.hasDualLight
+                    ? "bg-amber-500/25 text-amber-200"
+                    : "bg-white/10 text-slate-300"
+                }`}
+              >
+                {serialSpecs.hasDualLight ? "✓ Dual Light" : "Không Dual Light"}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full ${
+                  serialSpecs.hasOnvif
+                    ? "bg-sky-500/25 text-sky-200"
+                    : "bg-white/10 text-slate-300"
+                }`}
+              >
+                {serialSpecs.hasOnvif ? "✓ ONVIF" : "Không ONVIF"}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-white/10 text-white">
+                Nguồn {serialSpecs.powerVoltage}
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Chuỗi đổi mới 1-1 nếu có */}
         {(warranty.replaced_from_uid || warranty.replaced_by_uid) && (
