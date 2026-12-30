@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireStaff } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { addDaysToDate, addMonthsToDate } from "@/lib/warranty";
-import { normalizePhone } from "@/lib/format";
+import { formatDateVN, normalizePhone } from "@/lib/format";
 import { canonicalizeUid, unmask12 } from "@/lib/uid-cipher";
 import { getWarrantyCipherSettings } from "@/lib/warranty-service";
 import type { WarrantyBrand } from "@/types/database";
@@ -15,6 +15,27 @@ interface BatchItemInput {
   note?: string;
   warranty_months?: number | string;
   product_name?: string;
+  sold_date?: string;
+}
+
+function parseSoldDateAdmin(input: unknown): Date | null {
+  const raw = String(input || "").trim();
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const d = new Date(`${raw}T09:00:00+07:00`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  // Hỗ trợ thêm định dạng DD/MM/YYYY từ Excel Việt Nam
+  const vnMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (vnMatch) {
+    const dd = vnMatch[1].padStart(2, "0");
+    const mm = vnMatch[2].padStart(2, "0");
+    const yyyy = vnMatch[3];
+    const d = new Date(`${yyyy}-${mm}-${dd}T09:00:00+07:00`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 export async function POST(request: Request) {
@@ -22,6 +43,8 @@ export async function POST(request: Request) {
   if (!staff) {
     return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
   }
+
+  const isAdmin = staff.profile.role === "admin";
 
   try {
     const body = await request.json();
@@ -49,6 +72,8 @@ export async function POST(request: Request) {
       1,
       Math.min(120, Number(body.warranty_months) || 12)
     );
+    // CHỈ ADMIN được dùng ngày bán chung / ngày từng dòng
+    const defaultSoldDate = isAdmin ? parseSoldDateAdmin(body.sold_date) : null;
 
     if (mode === "activate_now" && !defaultPhone) {
       const missingPhone = rawItems.some(
@@ -78,7 +103,6 @@ export async function POST(request: Request) {
 
     const supabase = createSupabaseAdminClient();
 
-    // 1. Giải mã toàn bộ UID trước & gom danh sách serial_sku + uid để query batch (chống N+1)
     const errors: string[] = [];
     const seenUids = new Set<string>();
     const parsedRows: {
@@ -94,12 +118,16 @@ export async function POST(request: Request) {
       if (!rawUid) return;
       const decoded = unmask12(rawUid, secretKeyHex);
       if (!decoded.ok || !decoded.data) {
-        errors.push(`Dòng ${idx + 1} (${rawUid}): ${decoded.error || "Mã UID không hợp lệ."}`);
+        errors.push(
+          `Dòng ${idx + 1} (${rawUid}): ${decoded.error || "Mã UID không hợp lệ."}`
+        );
         return;
       }
       const uidCanon = decoded.data.uidFormatted;
       if (seenUids.has(uidCanon)) {
-        errors.push(`Dòng ${idx + 1} (${uidCanon}): Bị trùng lặp ngay trong file/danh sách nhập.`);
+        errors.push(
+          `Dòng ${idx + 1} (${uidCanon}): Bị trùng lặp ngay trong file/danh sách nhập.`
+        );
         return;
       }
       seenUids.add(uidCanon);
@@ -122,7 +150,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Kiểm tra trùng UID đã tồn tại trong DB + tải trước Danh mục SKU Tem tương ứng
     const candidateUids = parsedRows.flatMap((r) => [
       r.uidCanonical,
       r.uidCanonical.replace(/-/g, ""),
@@ -174,9 +201,6 @@ export async function POST(request: Request) {
     }
 
     const now = new Date();
-    const autoActivateAt = addDaysToDate(now, autoActivateDays);
-    const startAt = mode === "pending_7d" ? autoActivateAt : now;
-
     const toInsert: Record<string, unknown>[] = [];
     let matchedCatalogCount = 0;
     const unmatchedSkus = new Set<string>();
@@ -205,11 +229,58 @@ export async function POST(request: Request) {
             defaultMonths
         )
       );
-      const expiresAt = addMonthsToDate(startAt, months);
+
+      // CHỈ ADMIN được lùi/chọn ngày bán (per-row ưu tiên hơn defaultSoldDate)
+      const rowSoldDate = isAdmin
+        ? parseSoldDateAdmin(row.input.sold_date) || defaultSoldDate
+        : null;
+      const baseDate = rowSoldDate || now;
+
+      let finalStatus: "pending" | "active" | "expired" = "active";
+      let finalActivatedAt: Date;
+      let finalExpiresAt: Date;
+      let finalAutoActivateAt: Date | null = null;
+      let finalSource: "staff" | "auto_7d" = "staff";
+      let fallbackNote = "";
+
+      if (mode === "pending_7d") {
+        const autoAt = addDaysToDate(baseDate, autoActivateDays);
+        finalAutoActivateAt = autoAt;
+        finalActivatedAt = autoAt;
+        finalExpiresAt = addMonthsToDate(autoAt, months);
+        if (autoAt.getTime() <= now.getTime()) {
+          finalStatus =
+            finalExpiresAt.getTime() <= now.getTime() ? "expired" : "active";
+          finalSource = "auto_7d";
+          fallbackNote = `Nhập lô bán ngày ${formatDateVN(
+            baseDate.toISOString()
+          )} (quá ${autoActivateDays} ngày → tự kích hoạt từ ${formatDateVN(
+            autoAt.toISOString()
+          )}).`;
+        } else {
+          finalStatus = "pending";
+          finalSource = "staff";
+          fallbackNote = `Xuất bán hàng loạt bởi ${staff.profile.full_name} (tự kích hoạt sau ${autoActivateDays} ngày).`;
+        }
+      } else {
+        finalActivatedAt = baseDate;
+        finalExpiresAt = addMonthsToDate(baseDate, months);
+        finalStatus =
+          finalExpiresAt.getTime() <= now.getTime() ? "expired" : "active";
+        finalSource = "staff";
+        fallbackNote = rowSoldDate
+          ? `Admin kích hoạt hàng loạt theo ngày bán ${formatDateVN(
+              baseDate.toISOString()
+            )}.`
+          : `Kích hoạt hàng loạt bởi ${staff.profile.full_name}.`;
+      }
+
       const custName =
         String(row.input.customer_name || "").trim() ||
         defaultCustomerName ||
-        (mode === "pending_7d" ? "Chờ khách kích hoạt" : "Khách hàng dự án / sỉ");
+        (finalStatus === "pending"
+          ? "Chờ khách kích hoạt"
+          : "Khách hàng dự án / sỉ");
       const custPhone =
         normalizePhone(String(row.input.phone || "").trim()) || defaultPhone;
       const custAddress =
@@ -232,18 +303,15 @@ export async function POST(request: Request) {
         phone: custPhone,
         address: custAddress,
         warranty_months: months,
-        sold_at: now.toISOString(),
-        auto_activate_at:
-          mode === "pending_7d" ? autoActivateAt.toISOString() : null,
-        activated_at: startAt.toISOString(),
-        expires_at: expiresAt.toISOString(),
-        activation_source: "staff",
-        status: mode === "pending_7d" ? "pending" : "active",
-        note:
-          itemNote ||
-          (mode === "pending_7d"
-            ? `Xuất bán hàng loạt bởi ${staff.profile.full_name} (tự kích hoạt sau ${autoActivateDays} ngày).`
-            : `Kích hoạt hàng loạt bởi ${staff.profile.full_name}.`),
+        sold_at: baseDate.toISOString(),
+        auto_activate_at: finalAutoActivateAt
+          ? finalAutoActivateAt.toISOString()
+          : null,
+        activated_at: finalActivatedAt.toISOString(),
+        expires_at: finalExpiresAt.toISOString(),
+        activation_source: finalSource,
+        status: finalStatus,
+        note: itemNote || fallbackNote,
       });
     }
 
@@ -276,7 +344,7 @@ export async function POST(request: Request) {
       warranties: inserted || [],
       errors,
       message:
-        `Đã xuất bán thành công ${inserted?.length || toInsert.length} mã UID` +
+        `Đã lưu thành công ${inserted?.length || toInsert.length} mã UID` +
         ` (${matchedCatalogCount} mã tự khớp Danh mục SKU Tem)` +
         (errors.length > 0 ? ` • Bỏ qua ${errors.length} mã lỗi/trùng.` : "!"),
     });

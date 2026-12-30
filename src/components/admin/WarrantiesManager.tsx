@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
+  Calendar,
   Clock,
   Database,
   Download,
@@ -88,6 +89,7 @@ export function WarrantiesManager({
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [note, setNote] = useState("");
+  const [soldDate, setSoldDate] = useState(""); // Chỉ Admin: YYYY-MM-DD (để trống = hôm nay)
   const [allowLegacy, setAllowLegacy] = useState(false);
   const [saveToCatalog, setSaveToCatalog] = useState(false);
   const [resolvedHint, setResolvedHint] = useState<{
@@ -107,7 +109,17 @@ export function WarrantiesManager({
   const [batchPhone, setBatchPhone] = useState("");
   const [batchAddress, setBatchAddress] = useState("");
   const [batchNote, setBatchNote] = useState("");
+  const [batchSoldDate, setBatchSoldDate] = useState(""); // Chỉ Admin: ngày bán chung của lô
   const [batchBusy, setBatchBusy] = useState(false);
+
+  // Modal Sửa ngày bảo hành (Chỉ Admin)
+  const [editDateTarget, setEditDateTarget] = useState<DeviceWarranty | null>(
+    null
+  );
+  const [editActivatedDate, setEditActivatedDate] = useState("");
+  const [editMonths, setEditMonths] = useState(12);
+  const [editReason, setEditReason] = useState("");
+  const [editActivateNow, setEditActivateNow] = useState(false);
   const [batchResult, setBatchResult] = useState<{
     ok: boolean;
     text: string;
@@ -235,6 +247,7 @@ export function WarrantiesManager({
         address: "Quận 7, TP. HCM",
         note: "Lô 50 camera dự án giai đoạn 1",
         warranty_months: "",
+        sold_date: "2026-10-15",
       },
       {
         uid: "KMQW-XTRZ-BNHP",
@@ -243,6 +256,7 @@ export function WarrantiesManager({
         address: "",
         note: "",
         warranty_months: "",
+        sold_date: "",
       },
     ];
     const ws = XLSX.utils.json_to_sheet(sampleRows);
@@ -259,6 +273,7 @@ export function WarrantiesManager({
       address?: string;
       note?: string;
       warranty_months?: number | string;
+      sold_date?: string;
     }[]
   ) {
     setBatchBusy(true);
@@ -273,6 +288,7 @@ export function WarrantiesManager({
           phone: batchPhone,
           address: batchAddress,
           note: batchNote,
+          ...(isAdmin && batchSoldDate ? { sold_date: batchSoldDate } : {}),
           items: itemsPayload,
         }),
       });
@@ -356,6 +372,7 @@ export function WarrantiesManager({
             address: pick("address", "dia_chi"),
             note: pick("note", "ghi_chu"),
             warranty_months: pick("warranty_months", "thang_bh", "bh"),
+            sold_date: pick("sold_date", "ngay_ban", "ngay_kich_hoat"),
           };
         })
         .filter((x) => x.uid);
@@ -398,6 +415,7 @@ export function WarrantiesManager({
           phone,
           address,
           note,
+          ...(isAdmin && soldDate ? { sold_date: soldDate } : {}),
           mode: scanMode,
           allow_legacy: allowLegacy,
           save_to_catalog: saveToCatalog,
@@ -484,6 +502,37 @@ export function WarrantiesManager({
       );
     } finally {
       setCipherBusy(false);
+    }
+  }
+
+  async function handleSaveEditDate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editDateTarget || !isAdmin) return;
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/admin/warranties/${editDateTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          activated_at: editActivatedDate,
+          warranty_months: editMonths,
+          reason: editReason,
+          activate_now: editActivateNow,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Không thể sửa ngày BH.");
+      setList((prev) =>
+        prev.map((w) =>
+          w.id === editDateTarget.id ? (data.warranty as DeviceWarranty) : w
+        )
+      );
+      setEditDateTarget(null);
+      setFeedback({ ok: true, text: data.message });
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Lỗi cập nhật ngày BH.");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -913,6 +962,30 @@ export function WarrantiesManager({
               />
             </div>
 
+            {isAdmin && (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+                <label className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 shrink-0">
+                  <Calendar className="w-3.5 h-3.5 text-brand-600" />
+                  Ngày bán / kích hoạt (Chỉ Admin — bỏ trống = hôm nay):
+                </label>
+                <input
+                  type="date"
+                  value={soldDate}
+                  onChange={(e) => setSoldDate(e.target.value)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                />
+                {soldDate && (
+                  <button
+                    type="button"
+                    onClick={() => setSoldDate("")}
+                    className="text-xs text-slate-500 hover:text-slate-800 underline text-left"
+                  >
+                    Đặt lại hôm nay
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="submit"
@@ -1088,19 +1161,45 @@ export function WarrantiesManager({
                       </div>
                     </div>
 
-                    {isAdmin && w.status === "active" && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSwapTarget(w);
-                          setNewSwapUid("");
-                          setSwapNote("");
-                        }}
-                        className="self-start sm:self-center inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold shrink-0"
-                      >
-                        <ArrowLeftRight className="w-3.5 h-3.5" />
-                        Đổi mới 1-1 (Swap UID)
-                      </button>
+                    {isAdmin && (
+                      <div className="self-start sm:self-center flex flex-wrap items-center gap-1.5 shrink-0">
+                        {w.status !== "swapped" && w.status !== "void" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditDateTarget(w);
+                              setEditActivatedDate(
+                                w.activated_at
+                                  ? new Date(w.activated_at)
+                                      .toISOString()
+                                      .slice(0, 10)
+                                  : new Date().toISOString().slice(0, 10)
+                              );
+                              setEditMonths(w.warranty_months || 12);
+                              setEditReason("");
+                              setEditActivateNow(w.status === "pending");
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                          >
+                            <Calendar className="w-3.5 h-3.5" />
+                            Sửa ngày BH
+                          </button>
+                        )}
+                        {w.status === "active" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSwapTarget(w);
+                              setNewSwapUid("");
+                              setSwapNote("");
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold"
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                            Đổi mới 1-1
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 );
@@ -1204,6 +1303,30 @@ export function WarrantiesManager({
               />
             </div>
 
+            {isAdmin && (
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-2">
+                <label className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-brand-600" />
+                  Ngày bán chung của lô (Chỉ Admin — trống = hôm nay):
+                </label>
+                <input
+                  type="date"
+                  value={batchSoldDate}
+                  onChange={(e) => setBatchSoldDate(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                />
+                {batchSoldDate && (
+                  <button
+                    type="button"
+                    onClick={() => setBatchSoldDate("")}
+                    className="text-xs text-slate-500 underline"
+                  >
+                    Xóa
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Cách 1: Dán trực tiếp dãy UID */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
@@ -1300,6 +1423,103 @@ export function WarrantiesManager({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Modal Sửa ngày bảo hành (Chỉ Admin) */}
+      {editDateTarget && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveEditDate}
+            className="bg-white rounded-3xl w-full max-w-md p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-slate-900 flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-brand-600" />
+                Điều chỉnh ngày bảo hành (Chỉ Admin)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditDateTarget(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-0.5">
+              <div>
+                UID: <b className="font-mono text-brand-700">{editDateTarget.uid}</b>
+              </div>
+              <div>Thiết bị: <b>{editDateTarget.product_name}</b></div>
+              <div>
+                Hiện tại: {formatDateVN(editDateTarget.activated_at)} →{" "}
+                <b>{formatDateVN(editDateTarget.expires_at)}</b> ({editDateTarget.warranty_months}T)
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-bold text-slate-600">
+                  Ngày bắt đầu BH *
+                </label>
+                <input
+                  required
+                  type="date"
+                  value={editActivatedDate}
+                  onChange={(e) => setEditActivatedDate(e.target.value)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">
+                  Thời hạn (tháng) *
+                </label>
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={editMonths}
+                  onChange={(e) => setEditMonths(Number(e.target.value) || 12)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
+                />
+              </div>
+            </div>
+
+            {editDateTarget.status === "pending" && (
+              <label className="flex items-center gap-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editActivateNow}
+                  onChange={(e) => setEditActivateNow(e.target.checked)}
+                  className="rounded border-emerald-400"
+                />
+                Chuyển luôn từ Chờ kích hoạt sang Đang bảo hành (active)
+              </label>
+            )}
+
+            <div>
+              <label className="text-xs font-bold text-slate-600">
+                Lý do điều chỉnh (lưu vết kiểm tra) *
+              </label>
+              <input
+                required
+                value={editReason}
+                onChange={(e) => setEditReason(e.target.value)}
+                placeholder="VD: Đơn đã bán từ 15/10, nhập bảo hành bổ sung"
+                className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm disabled:opacity-50"
+            >
+              {saving ? "Đang lưu..." : "Lưu điều chỉnh ngày bảo hành"}
+            </button>
+          </form>
         </div>
       )}
 

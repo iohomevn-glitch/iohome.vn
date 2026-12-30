@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireStaff } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { addDaysToDate, addMonthsToDate } from "@/lib/warranty";
-import { normalizePhone } from "@/lib/format";
+import { formatDateVN, normalizePhone } from "@/lib/format";
 import { canonicalizeUid, unmask12 } from "@/lib/uid-cipher";
 import { normalizeBrand } from "@/lib/warranty-cors";
 import {
@@ -11,11 +11,25 @@ import {
   resolveCatalogBySerialSku,
 } from "@/lib/warranty-service";
 
+function parseSoldDateAdmin(input: unknown): Date | null {
+  const raw = String(input || "").trim();
+  if (!raw) return null;
+  // Ngày dạng YYYY-MM-DD -> parse theo giờ Việt Nam (+07:00) để không bị lệch ngày
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const d = new Date(`${raw}T09:00:00+07:00`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export async function POST(request: Request) {
   const staff = await requireStaff();
   if (!staff) {
     return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
   }
+
+  const isAdmin = staff.profile.role === "admin";
 
   try {
     const body = await request.json();
@@ -29,10 +43,8 @@ export async function POST(request: Request) {
 
     const mode: "pending_7d" | "activate_now" =
       body.mode === "activate_now" ? "activate_now" : "pending_7d";
-    const allowLegacy =
-      staff.profile.role === "admin" && Boolean(body.allow_legacy);
-    const saveToCatalog =
-      staff.profile.role === "admin" && Boolean(body.save_to_catalog);
+    const allowLegacy = isAdmin && Boolean(body.allow_legacy);
+    const saveToCatalog = isAdmin && Boolean(body.save_to_catalog);
 
     const { secretKeyHex, autoActivateDays } = await getWarrantyCipherSettings();
 
@@ -67,7 +79,6 @@ export async function POST(request: Request) {
       uidCanonical = decoded.data.uidFormatted;
     }
 
-    // Kiểm tra trùng mã UID (cả dạng có gạch ngang và không gạch ngang)
     const existing = await findWarrantyByUidFlexible(uidCanonical);
     if (existing) {
       return NextResponse.json(
@@ -78,7 +89,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Tự động tra Danh mục SKU Tem nếu giải mã ra serial_sku
     const catalog = serialSku
       ? await resolveCatalogBySerialSku(serialSku)
       : null;
@@ -124,13 +134,55 @@ export async function POST(request: Request) {
     }
 
     const now = new Date();
-    const autoActivateAt = addDaysToDate(now, autoActivateDays);
-    const startAt = mode === "pending_7d" ? autoActivateAt : now;
-    const expiresAt = addMonthsToDate(startAt, months);
+    // CHỈ ADMIN được phép chọn ngày bán / kích hoạt cũ; Thợ luôn lấy now()
+    const customDate = isAdmin ? parseSoldDateAdmin(body.sold_date) : null;
+    const baseDate = customDate || now;
+
+    let finalStatus: "pending" | "active" | "expired" = "active";
+    let finalActivatedAt: Date;
+    let finalExpiresAt: Date;
+    let finalAutoActivateAt: Date | null = null;
+    let finalSource: "staff" | "auto_7d" = "staff";
+    let defaultNote = "";
+
+    if (mode === "pending_7d") {
+      const autoAt = addDaysToDate(baseDate, autoActivateDays);
+      finalAutoActivateAt = autoAt;
+      finalActivatedAt = autoAt;
+      finalExpiresAt = addMonthsToDate(autoAt, months);
+
+      if (autoAt.getTime() <= now.getTime()) {
+        // Đã bán quá 7 ngày -> tự động chốt kích hoạt từ ngày bán + 7 ngày
+        finalStatus =
+          finalExpiresAt.getTime() <= now.getTime() ? "expired" : "active";
+        finalSource = "auto_7d";
+        defaultNote = `Nhập bổ sung đơn bán ngày ${formatDateVN(
+          baseDate.toISOString()
+        )} (đã quá ${autoActivateDays} ngày nên tự kích hoạt từ ${formatDateVN(
+          autoAt.toISOString()
+        )}).`;
+      } else {
+        finalStatus = "pending";
+        finalSource = "staff";
+        defaultNote = `Quét xuất bán bởi ${staff.profile.full_name} (ngày bán ${formatDateVN(
+          baseDate.toISOString()
+        )}). Tự động kích hoạt sau ${autoActivateDays} ngày nếu khách chưa tự kích hoạt.`;
+      }
+    } else {
+      finalActivatedAt = baseDate;
+      finalExpiresAt = addMonthsToDate(baseDate, months);
+      finalStatus =
+        finalExpiresAt.getTime() <= now.getTime() ? "expired" : "active";
+      finalSource = "staff";
+      defaultNote = customDate
+        ? `Admin kích hoạt bổ sung theo ngày bán ${formatDateVN(
+            baseDate.toISOString()
+          )}.`
+        : `Kích hoạt trực tiếp bởi ${staff.profile.full_name}.`;
+    }
 
     const supabase = createSupabaseAdminClient();
 
-    // Nếu Admin bật "Lưu mã SKU tem cho lần quét sau" và chưa có trong catalog
     if (saveToCatalog && serialSku) {
       await supabase.from("uid_sku_catalog").upsert(
         {
@@ -162,19 +214,16 @@ export async function POST(request: Request) {
         phone,
         address,
         warranty_months: months,
-        sold_at: now.toISOString(),
-        auto_activate_at:
-          mode === "pending_7d" ? autoActivateAt.toISOString() : null,
-        activated_at: startAt.toISOString(),
-        expires_at: expiresAt.toISOString(),
+        sold_at: baseDate.toISOString(),
+        auto_activate_at: finalAutoActivateAt
+          ? finalAutoActivateAt.toISOString()
+          : null,
+        activated_at: finalActivatedAt.toISOString(),
+        expires_at: finalExpiresAt.toISOString(),
         decoded_serial: decodedSerial,
-        activation_source: "staff",
-        status: mode === "pending_7d" ? "pending" : "active",
-        note:
-          note ||
-          (mode === "pending_7d"
-            ? `Quét xuất bán bởi ${staff.profile.full_name}. Tự động kích hoạt sau ${autoActivateDays} ngày nếu khách chưa tự kích hoạt.`
-            : `Kích hoạt trực tiếp bởi ${staff.profile.full_name}.`),
+        activation_source: finalSource,
+        status: finalStatus,
+        note: note || defaultNote,
       })
       .select("*")
       .single();
@@ -193,9 +242,13 @@ export async function POST(request: Request) {
       serial_sku: serialSku,
       matched_catalog: Boolean(catalog),
       message:
-        mode === "pending_7d"
-          ? `Đã quét xuất bán UID ${uidCanonical} (${productName}). Khách có thể tự kích hoạt bằng Email OTP; nếu không, hệ thống tự kích hoạt sau ${autoActivateDays} ngày.`
-          : `Đã kích hoạt bảo hành UID ${uidCanonical} (${productName} — ${months} tháng) thành công!`,
+        finalStatus === "pending"
+          ? `Đã quét xuất bán UID ${uidCanonical} (${productName}). Tự kích hoạt ngày ${formatDateVN(
+              finalActivatedAt.toISOString()
+            )} nếu khách chưa xác thực OTP.`
+          : `Đã lưu & kích hoạt bảo hành UID ${uidCanonical} (${productName}: ${formatDateVN(
+              finalActivatedAt.toISOString()
+            )} → ${formatDateVN(finalExpiresAt.toISOString())})!`,
     });
   } catch (err) {
     return NextResponse.json(
