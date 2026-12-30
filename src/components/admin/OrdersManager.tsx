@@ -137,6 +137,7 @@ export function OrdersManager({
   ]);
   const [createBusy, setCreateBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfSummary, setPdfSummary] = useState<{
     filename: string;
     declared_total: number | null;
@@ -383,6 +384,7 @@ export function OrdersManager({
   async function handlePdfPoUpload(file: File | null | undefined) {
     if (!file) return;
     setPdfBusy(true);
+    setPdfError(null);
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -485,9 +487,11 @@ export function OrdersManager({
           : null
       );
       setDuplicateResolution("none");
+      setPdfError(null);
       setCreateOpen(true);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Lỗi đọc file PDF PO.");
+      const msg = err instanceof Error ? err.message : "Lỗi đọc file PDF PO.";
+      setPdfError(`Không thể nhập file "${file.name}": ${msg}`);
     } finally {
       setPdfBusy(false);
       if (pdfInputRef.current) pdfInputRef.current.value = "";
@@ -685,6 +689,29 @@ export function OrdersManager({
           </button>
         </div>
       </div>
+
+      {/* Thông báo lỗi đọc PDF nổi bật ngay trên trang (không phụ thuộc window.alert bị trình duyệt chặn) */}
+      {pdfError && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl bg-red-50 border-2 border-red-300 text-red-900 flex items-start justify-between gap-3 shadow-sm"
+        >
+          <div className="space-y-1 text-xs sm:text-sm">
+            <div className="font-extrabold text-red-700">
+              ⚠️ File PDF bị chặn — Không thay đổi dữ liệu!
+            </div>
+            <div className="font-medium leading-relaxed">{pdfError}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPdfError(null)}
+            className="p-1 rounded-lg hover:bg-red-100 text-red-700 shrink-0"
+            title="Đóng thông báo"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Status filter */}
       <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
@@ -1898,6 +1925,27 @@ export function OrdersManager({
                 </button>
               </div>
             </div>
+
+            {pdfError && (
+              <div
+                role="alert"
+                className="p-3 rounded-2xl bg-red-50 border-2 border-red-300 text-red-900 text-xs flex items-start justify-between gap-2"
+              >
+                <div>
+                  <div className="font-extrabold text-red-700">
+                    ⚠️ File PDF bị chặn:
+                  </div>
+                  <div className="mt-0.5">{pdfError}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPdfError(null)}
+                  className="p-1 rounded hover:bg-red-100 text-red-700 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             {pdfSummary && (
               <div
