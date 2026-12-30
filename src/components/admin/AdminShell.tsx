@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { APP_VERSION_LABEL } from "@/lib/app-version";
 import type { Profile } from "@/types/database";
 
 const ADMIN_NAV: {
@@ -103,7 +104,7 @@ export function AdminShell({
                 IOHOME Kỹ Thuật
               </div>
               <div className="text-[11px] text-brand-100">
-                {profile.full_name || "Kỹ thuật viên"}
+                {profile.full_name || "Kỹ thuật viên"} • {APP_VERSION_LABEL}
               </div>
             </div>
           </div>
@@ -202,6 +203,12 @@ export function AdminShell({
           >
             Xem Website Khách hàng
           </Link>
+          <div className="flex items-center justify-between px-2 py-1 text-[11px] text-slate-400">
+            <span>Phiên bản</span>
+            <span className="font-mono font-semibold text-slate-300">
+              {APP_VERSION_LABEL}
+            </span>
+          </div>
           <button
             type="button"
             onClick={handleLogout}
@@ -288,7 +295,13 @@ export function AdminShell({
                 );
               })}
             </nav>
-            <div className="p-3 border-t border-slate-800 pb-safe">
+            <div className="p-3 border-t border-slate-800 pb-safe space-y-2">
+              <div className="flex items-center justify-between px-2 text-[11px] text-slate-400">
+                <span>Phiên bản phần mềm</span>
+                <span className="font-mono font-semibold text-slate-300">
+                  {APP_VERSION_LABEL}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={handleLogout}
