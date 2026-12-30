@@ -52,18 +52,55 @@ export async function POST(
       );
     }
 
-    // Đếm các phiếu thu trước đó (không void) để đặt tên đợt rõ ràng
+    // Đếm các phiếu thu trước đó (không void) để chống tạo trùng & đặt tên đợt rõ ràng
     const { data: prevReceipts } = await supabase
       .from("receipts")
-      .select("id, total_amount, status")
+      .select("id, receipt_code, total_amount, status")
       .eq("order_id", order.id)
       .neq("status", "void");
 
     const orderTotal = Number(order.total_amount || 0);
-    const alreadyPaid = (prevReceipts || [])
+    const prevList = prevReceipts || [];
+    const alreadyPaid = prevList
       .filter((r) => r.status === "paid")
       .reduce((s, r) => s + Number(r.total_amount || 0), 0);
-    const installmentNo = (prevReceipts || []).length + 1;
+    const pendingList = prevList.filter(
+      (r) => r.status === "unpaid" || r.status === "cash_reported"
+    );
+    const alreadyPending = pendingList.reduce(
+      (s, r) => s + Number(r.total_amount || 0),
+      0
+    );
+
+    if (orderTotal > 0 && alreadyPaid + alreadyPending + amount > orderTotal) {
+      const maxAllowable = Math.max(0, orderTotal - alreadyPaid - alreadyPending);
+      if (pendingList.length > 0) {
+        const codes = pendingList.map((r) => r.receipt_code).join(", ");
+        return NextResponse.json(
+          {
+            error: `Đơn ${order.order_code} đang có phiếu thu chờ thanh toán (${codes} — ${formatVnd(
+              alreadyPending
+            )}). Tổng Đã thu + Chờ thu không được vượt quá tổng đơn (${formatVnd(
+              orderTotal
+            )}). Hãy bấm "Copy QR" gửi lại, bấm "Đã thu", hoặc "Hủy" phiếu cũ trước khi tạo phiếu mới!`,
+          },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json(
+        {
+          error:
+            maxAllowable <= 0
+              ? `Đơn ${order.order_code} đã thu đủ ${formatVnd(orderTotal)}, không thể tạo thêm phiếu thu.`
+              : `Số tiền thu vượt quá phần còn lại của đơn (tối đa ${formatVnd(
+                  maxAllowable
+                )}).`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const installmentNo = prevList.length + 1;
 
     const isFullAtOnce = alreadyPaid === 0 && amount >= orderTotal && orderTotal > 0;
     const isFinalBalance =

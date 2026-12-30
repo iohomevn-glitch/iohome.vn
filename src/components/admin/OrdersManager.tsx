@@ -4,6 +4,8 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   Ban,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FileUp,
   Layers,
@@ -99,6 +101,11 @@ export function OrdersManager({
   const [search, setSearch] = useState("");
   const [copiedId, setCopiedId] = useState("");
   const [savingId, setSavingId] = useState("");
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [pageNotice, setPageNotice] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
   const [voidTarget, setVoidTarget] = useState<Order | null>(null);
   const [voidNote, setVoidNote] = useState("");
 
@@ -183,6 +190,8 @@ export function OrdersManager({
   const [recMsg, setRecMsg] = useState<{ ok: boolean; text: string } | null>(
     null
   );
+  const [voidingRecId, setVoidingRecId] = useState<string | null>(null);
+  const [voidingRecReason, setVoidingRecReason] = useState("");
 
   // Modal Chỉnh sửa đơn hàng / giá / số lượng / xóa dòng (Chỉ Admin)
   const [editTarget, setEditTarget] = useState<Order | null>(null);
@@ -511,10 +520,13 @@ export function OrdersManager({
       setOrders((prev) =>
         prev.map((o) => (o.id === id ? { ...o, ...data.order } : o))
       );
-      if (data.message) alert(data.message);
+      if (data.message) setPageNotice({ ok: true, text: data.message });
       return true;
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Lỗi cập nhật đơn hàng.");
+      setPageNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : "Lỗi cập nhật đơn hàng.",
+      });
       return false;
     } finally {
       setSavingId("");
@@ -537,16 +549,21 @@ export function OrdersManager({
     const paid = list
       .filter((r) => r.status === "paid")
       .reduce((s, r) => s + Number(r.total_amount || 0), 0);
-    const remaining = Math.max(0, Number(o.total_amount || 0) - paid);
+    const pending = list
+      .filter((r) => r.status === "unpaid" || r.status === "cash_reported")
+      .reduce((s, r) => s + Number(r.total_amount || 0), 0);
+    const unbilled = Math.max(0, Number(o.total_amount || 0) - paid - pending);
     setReceiptTarget(o);
-    setRecAmount(remaining > 0 ? String(remaining) : "");
-    setRecMethod(o.payment_method === "vietqr" ? "vietqr" : "cash");
+    setRecAmount(unbilled > 0 ? String(unbilled) : "");
+    setRecMethod("vietqr");
     setRecMarkPaidNow(false);
     setRecNote(
       paid > 0
         ? `Thanh toán phần còn lại đơn ${o.order_code}`
         : `Thanh toán đơn ${o.order_code}`
     );
+    setVoidingRecId(null);
+    setVoidingRecReason("");
     setRecMsg(null);
   }
 
@@ -589,11 +606,8 @@ export function OrdersManager({
     }
   }
 
-  async function handleVoidOrderReceipt(rec: OrderReceiptLite) {
-    const reason = prompt(
-      `Nhập lý do hủy (soft-void) phiếu thu ${rec.receipt_code}:`
-    );
-    if (!reason || !reason.trim()) return;
+  async function handleVoidOrderReceipt(rec: OrderReceiptLite, reasonText: string) {
+    const cleanReason = reasonText.trim() || "Hủy phiếu thu trùng / nhập nhầm";
     setRecBusy(true);
     setRecMsg(null);
     try {
@@ -602,12 +616,14 @@ export function OrdersManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "void",
-          void_note: reason.trim(),
+          void_note: cleanReason,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Hủy phiếu thu thất bại.");
       setOrderReceipts((prev) => prev.filter((item) => item.id !== rec.id));
+      setVoidingRecId(null);
+      setVoidingRecReason("");
       setRecMsg({
         ok: true,
         text: `Đã hủy mềm phiếu thu ${rec.receipt_code}.`,
@@ -689,6 +705,27 @@ export function OrdersManager({
           </button>
         </div>
       </div>
+
+      {/* Thông báo thao tác chung (thay thế window.alert để không bị trình duyệt chặn) */}
+      {pageNotice && (
+        <div
+          role="status"
+          className={`px-4 py-3 rounded-2xl border flex items-center justify-between gap-3 text-xs sm:text-sm font-semibold ${
+            pageNotice.ok
+              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+              : "bg-red-50 border-red-200 text-red-800"
+          }`}
+        >
+          <span>{pageNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setPageNotice(null)}
+            className="p-1 rounded-lg hover:bg-black/5 shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Thông báo lỗi đọc PDF nổi bật ngay trên trang (không phụ thuộc window.alert bị trình duyệt chặn) */}
       {pdfError && (
@@ -844,8 +881,8 @@ export function OrdersManager({
         </div>
       )}
 
-      {/* Orders list */}
-      <div className="space-y-3.5">
+      {/* Orders list — Layout gọn, rõ ràng trên cả Mobile & Desktop */}
+      <div className="space-y-3">
         {filtered.map((o) => {
           const st =
             ORDER_STATUSES.find((s) => s.value === o.status) ||
@@ -855,170 +892,197 @@ export function OrdersManager({
             tracking: o.tracking_code || "",
           };
           const isVoid = o.status === "void";
+          const isExpanded = expandedOrderId === o.id;
           const linkedBatch = warrantyBatchByCode.get(o.order_code.toUpperCase());
+          const orderRecs = receiptsByOrderId.get(o.id) || [];
+          const paidSum = orderRecs
+            .filter((r) => r.status === "paid")
+            .reduce((s, r) => s + Number(r.total_amount || 0), 0);
+          const pendingRecs = orderRecs.filter(
+            (r) => r.status === "unpaid" || r.status === "cash_reported"
+          );
+          const pendingSum = pendingRecs.reduce(
+            (s, r) => s + Number(r.total_amount || 0),
+            0
+          );
+          const totalAmt = Number(o.total_amount || 0);
+          const remainAmt = Math.max(0, totalAmt - paidSum);
+          const expectedQty = countExpectedDeviceQty(o.items);
+          const scannedCount = linkedBatch?.devices.length || 0;
+          const isUidFull = expectedQty > 0 && scannedCount >= expectedQty;
+          const addressLine = [o.address_detail, o.ward, o.district, o.province]
+            .filter((part) => part && part.trim())
+            .join(", ");
 
           return (
             <div
               key={o.id}
-              className={`bg-white rounded-2xl border p-4 sm:p-5 shadow-card space-y-3 ${
+              className={`bg-white rounded-2xl border p-3.5 sm:p-4 shadow-card space-y-2.5 ${
                 isVoid ? "border-red-200 opacity-75" : "border-slate-200"
               }`}
             >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono font-extrabold text-brand-700">
+              {/* Hàng 1: Mã đơn + Trạng thái inline | Tổng tiền + Trạng thái thu */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-mono font-extrabold text-sm sm:text-base text-brand-700">
                       {o.order_code}
                     </span>
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${st.cls}`}
-                    >
-                      {st.label}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold uppercase">
-                      {o.payment_method}
-                    </span>
-                    {linkedBatch && (() => {
-                      const expectedQty = countExpectedDeviceQty(o.items);
-                      const scannedCount = linkedBatch.devices.length;
-                      const isFull =
-                        expectedQty > 0 && scannedCount >= expectedQty;
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setScanOrderTarget(o);
-                            setScanTab("single");
-                            setScanMode("pending_7d");
-                            setScanSoldDate(
-                              o.created_at ? o.created_at.slice(0, 10) : ""
-                            );
-                            setScanUid("");
-                            setScanBatchText("");
-                            setScanAllowLegacy(false);
-                            setScanOverrideFull(false);
-                            setEditingUidRowId(null);
-                            setScanItemIdx(0);
-                            setScanWarrantyMonths(12);
-                            setScanMsg(null);
-                            setScannedUidsInSession([]);
-                          }}
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold transition cursor-pointer ${
-                            isFull
-                              ? "bg-emerald-100 hover:bg-emerald-200 text-emerald-800"
-                              : "bg-amber-100 hover:bg-amber-200 text-amber-900"
-                          }`}
-                          title="Bấm để xem, sửa hoặc gỡ mã UID đã gắn cho đơn này"
+                    {isVoid ? (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">
+                        Soft-Void
+                      </span>
+                    ) : (
+                      <select
+                        value={o.status}
+                        disabled={savingId === o.id}
+                        onChange={(e) =>
+                          patchOrder(o.id, { status: e.target.value })
+                        }
+                        aria-label={`Trạng thái đơn ${o.order_code}`}
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold border-0 cursor-pointer outline-none ${st.cls}`}
+                      >
+                        {ORDER_STATUSES.filter((s) => s.value !== "void").map(
+                          (s) => (
+                            <option
+                              key={s.value}
+                              value={s.value}
+                              className="bg-white text-slate-900"
+                            >
+                              {s.label}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    )}
+                    {linkedBatch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScanOrderTarget(o);
+                          setScanTab("single");
+                          setScanMode("pending_7d");
+                          setScanSoldDate(
+                            o.created_at ? o.created_at.slice(0, 10) : ""
+                          );
+                          setScanUid("");
+                          setScanBatchText("");
+                          setScanAllowLegacy(false);
+                          setScanOverrideFull(false);
+                          setEditingUidRowId(null);
+                          setScanItemIdx(0);
+                          setScanWarrantyMonths(12);
+                          setScanMsg(null);
+                          setScannedUidsInSession([]);
+                        }}
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold transition ${
+                          isUidFull
+                            ? "bg-emerald-100 hover:bg-emerald-200 text-emerald-800"
+                            : "bg-amber-100 hover:bg-amber-200 text-amber-900"
+                        }`}
+                      >
+                        {expectedQty > 0
+                          ? isUidFull
+                            ? `✓ UID ${scannedCount}/${expectedQty}`
+                            : `UID ${scannedCount}/${expectedQty}`
+                          : `UID: ${scannedCount}`}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Hàng 2: Khách hàng + SĐT + Địa chỉ gọn */}
+                  <div className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
+                    {o.customer_name}
+                    {o.phone && (
+                      <>
+                        {" • "}
+                        <a
+                          href={`tel:${o.phone}`}
+                          className="text-brand-700 hover:underline font-mono"
                         >
-                          {expectedQty > 0
-                            ? isFull
-                              ? `✓ Đủ ${scannedCount}/${expectedQty} UID (Xem/Sửa)`
-                              : `UID: ${scannedCount}/${expectedQty} (Xem/Sửa)`
-                            : `+${scannedCount} thiết bị UID (Xem/Sửa)`}
-                        </button>
-                      );
-                    })()}
+                          {o.phone}
+                        </a>
+                      </>
+                    )}
                   </div>
-                  <div className="font-bold text-slate-900 mt-1">
-                    {o.customer_name} •{" "}
-                    <a
-                      href={`tel:${o.phone}`}
-                      className="text-brand-700 hover:underline"
-                    >
-                      {o.phone}
-                    </a>
-                  </div>
-                  <div className="text-xs text-slate-600">
-                    {[o.address_detail, o.ward, o.district, o.province]
-                      .filter((part) => part && part.trim())
-                      .join(", ")}
-                  </div>
-                  {o.note && (
-                    <div className="text-xs text-amber-800 bg-amber-50 rounded-lg px-2.5 py-1 mt-1 inline-block">
-                      Ghi chú: {o.note}
+                  {addressLine && (
+                    <div className="text-[11px] text-slate-500 truncate max-w-xl">
+                      {addressLine}
                     </div>
                   )}
                 </div>
 
-                <div className="text-right space-y-0.5">
-                  <div className="text-xs text-slate-400">
+                {/* Cột phải: Tổng tiền + Ngày + Nhãn thu tiền */}
+                <div className="text-right shrink-0 space-y-0.5">
+                  <div className="text-base sm:text-lg font-black text-red-600 leading-tight">
+                    {formatVnd(totalAmt)}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
                     {formatDateTimeVN(o.created_at)}
                   </div>
-                  <div className="text-lg font-black text-red-600">
-                    {formatVnd(o.total_amount)}
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Ship: {formatVnd(o.shipping_fee)}
-                    {o.voucher_code ? ` • Mã: ${o.voucher_code}` : ""}
-                  </div>
-                  {!isVoid && (() => {
-                    const orderRecs = receiptsByOrderId.get(o.id) || [];
-                    const paidSum = orderRecs
-                      .filter((r) => r.status === "paid")
-                      .reduce((s, r) => s + Number(r.total_amount || 0), 0);
-                    const pendingRecs = orderRecs.filter(
-                      (r) => r.status === "unpaid" || r.status === "cash_reported"
-                    );
-                    const totalAmt = Number(o.total_amount || 0);
-                    const remainAmt = Math.max(0, totalAmt - paidSum);
-
-                    if (totalAmt > 0 && paidSum >= totalAmt) {
-                      return (
+                  {!isVoid && (
+                    <div>
+                      {totalAmt > 0 && paidSum >= totalAmt ? (
                         <button
                           type="button"
                           onClick={() => openReceiptModal(o)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold hover:bg-emerald-200"
+                          className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold hover:bg-emerald-200"
                         >
-                          ✓ Đã thu đủ ({formatVnd(paidSum)})
+                          ✓ Đã thu đủ
                         </button>
-                      );
-                    }
-                    if (paidSum > 0) {
-                      return (
+                      ) : paidSum > 0 ? (
                         <button
                           type="button"
                           onClick={() => openReceiptModal(o)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-extrabold hover:bg-amber-200"
+                          className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold hover:bg-amber-200"
                         >
-                          Đã thu {formatVnd(paidSum)} • Còn nợ{" "}
-                          {formatVnd(remainAmt)}
+                          Thu {formatVnd(paidSum)} • Nợ {formatVnd(remainAmt)}
                         </button>
-                      );
-                    }
-                    if (pendingRecs.length > 0) {
-                      const pendingSum = pendingRecs.reduce(
-                        (s, r) => s + Number(r.total_amount || 0),
-                        0
-                      );
-                      return (
+                      ) : pendingRecs.length > 0 ? (
                         <button
                           type="button"
                           onClick={() => openReceiptModal(o)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[11px] font-bold hover:bg-sky-200"
+                          className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-bold hover:bg-sky-200"
                         >
-                          Chờ thu {pendingRecs.length} phiếu ({formatVnd(pendingSum)})
+                          Chờ thu {pendingRecs.length} ({formatVnd(pendingSum)})
                         </button>
-                      );
-                    }
-                    return null;
-                  })()}
+                      ) : null}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Order items */}
-              <div className="bg-slate-50 rounded-xl p-3 space-y-1 text-xs">
+              {/* Danh sách món gọn */}
+              <div className="bg-slate-50 rounded-xl px-3 py-2 space-y-1 text-xs">
                 {(o.items || []).map((it) => (
                   <div key={it.id} className="flex justify-between gap-2">
-                    <span className="text-slate-700">
-                      <b>×{it.quantity}</b> {it.product_name}
+                    <span className="text-slate-700 min-w-0">
+                      <b className="text-slate-900">×{it.quantity}</b>{" "}
+                      {it.product_name}
                       {it.variant_name ? ` (${it.variant_name})` : ""}
-                      {it.is_addon ? " [Deal sốc]" : ""}
                     </span>
-                    <span className="font-bold text-slate-900 shrink-0">
+                    <span className="font-bold text-slate-900 shrink-0 tabular-nums">
                       {formatVnd(Number(it.unit_price) * it.quantity)}
                     </span>
                   </div>
                 ))}
+                {(Number(o.shipping_fee) > 0 || o.note || o.tracking_code) && (
+                  <div className="pt-1 mt-1 border-t border-slate-200/70 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                    {Number(o.shipping_fee) > 0 && (
+                      <span>Ship: {formatVnd(o.shipping_fee)}</span>
+                    )}
+                    {o.tracking_code && (
+                      <span className="font-mono text-slate-700">
+                        {o.shipping_carrier || "VĐ"}: {o.tracking_code}
+                      </span>
+                    )}
+                    {o.note && (
+                      <span className="text-amber-800 truncate max-w-full">
+                        Ghi chú: {o.note}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {isVoid && o.void_note && (
@@ -1027,77 +1091,41 @@ export function OrdersManager({
                 </div>
               )}
 
-              {/* Controls */}
+              {/* Thanh thao tác gọn 1 hàng + ngăn mở rộng Vận đơn / Khác */}
               {!isVoid && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 pt-2 border-t border-slate-100 items-center">
-                  <select
-                    value={o.status}
-                    disabled={savingId === o.id}
-                    onChange={(e) =>
-                      patchOrder(o.id, { status: e.target.value })
-                    }
-                    className="lg:col-span-3 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white"
-                  >
-                    {ORDER_STATUSES.filter((s) => s.value !== "void").map((s) => (
-                      <option key={s.value} value={s.value}>
-                        Trạng thái: {s.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  {/* Carrier & Tracking */}
-                  <div className="lg:col-span-5 flex gap-1.5">
-                    <input
-                      value={draft.carrier}
-                      onChange={(e) =>
-                        setCarrierDrafts((p) => ({
-                          ...p,
-                          [o.id]: { ...draft, carrier: e.target.value },
-                        }))
-                      }
-                      placeholder="ĐVVC (GHN/GHTK)"
-                      className="w-28 px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
-                    />
-                    <input
-                      value={draft.tracking}
-                      onChange={(e) =>
-                        setCarrierDrafts((p) => ({
-                          ...p,
-                          [o.id]: { ...draft, tracking: e.target.value },
-                        }))
-                      }
-                      placeholder="Mã vận đơn..."
-                      className="flex-1 px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-mono"
-                    />
+                <div className="space-y-2 pt-1.5 border-t border-slate-100">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      disabled={savingId === o.id}
-                      onClick={() =>
-                        patchOrder(o.id, {
-                          shipping_carrier: draft.carrier,
-                          tracking_code: draft.tracking,
-                        })
-                      }
-                      className="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1"
-                      title="Lưu mã vận đơn"
+                      onClick={() => openReceiptModal(o)}
+                      className="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1"
                     >
-                      <Save className="w-3.5 h-3.5" />
+                      <Receipt className="w-3.5 h-3.5" />
+                      Thu tiền / Cọc
                     </button>
-                  </div>
-
-                  {/* Quick buttons */}
-                  <div className="lg:col-span-4 flex flex-wrap gap-1.5 justify-end">
                     <button
                       type="button"
-                      onClick={() => copyShippingInfo(o)}
-                      className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold inline-flex items-center gap-1"
+                      onClick={() => {
+                        setScanOrderTarget(o);
+                        setScanTab("single");
+                        setScanMode("pending_7d");
+                        setScanSoldDate(
+                          o.created_at ? o.created_at.slice(0, 10) : ""
+                        );
+                        setScanUid("");
+                        setScanBatchText("");
+                        setScanAllowLegacy(false);
+                        setScanOverrideFull(false);
+                        setEditingUidRowId(null);
+                        setScanItemIdx(0);
+                        setScanWarrantyMonths(12);
+                        setScanMsg(null);
+                        setScannedUidsInSession([]);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold inline-flex items-center justify-center gap-1"
                     >
-                      {copiedId === o.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                      Copy giao hàng
+                      <QrCode className="w-3.5 h-3.5" />
+                      Quét UID
                     </button>
                     <button
                       type="button"
@@ -1132,90 +1160,131 @@ export function OrdersManager({
                               ]
                         );
                       }}
-                      className="px-2.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold inline-flex items-center gap-1"
+                      className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold inline-flex items-center justify-center gap-1"
                     >
                       <Pencil className="w-3.5 h-3.5" />
-                      Sửa đơn / giá
+                      Sửa đơn
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setAddItemsTarget(o);
-                        setExtraLines([
-                          {
-                            product_id: "",
-                            product_name: "",
-                            quantity: 1,
-                            unit_price: "",
-                          },
-                        ]);
-                      }}
-                      className="px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold inline-flex items-center gap-1"
+                      onClick={() => copyShippingInfo(o)}
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      Thêm món
+                      {copiedId === o.id ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedId === o.id ? "Đã copy" : "Copy"}
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setScanOrderTarget(o);
-                        setScanTab("single");
-                        setScanMode("pending_7d");
-                        setScanSoldDate(
-                          o.created_at ? o.created_at.slice(0, 10) : ""
-                        );
-                        setScanUid("");
-                        setScanBatchText("");
-                        setScanAllowLegacy(false);
-                        setScanOverrideFull(false);
-                        setEditingUidRowId(null);
-                        setScanItemIdx(0);
-                        setScanWarrantyMonths(12);
-                        setScanMsg(null);
-                        setScannedUidsInSession([]);
-                      }}
-                      className="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold inline-flex items-center gap-1"
-                    >
-                      <QrCode className="w-3.5 h-3.5" />
-                      Quét UID
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openReceiptModal(o)}
-                      className="px-2.5 py-2 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-bold inline-flex items-center gap-1"
-                    >
-                      <Receipt className="w-3.5 h-3.5" />
-                      Thu tiền / Cọc
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingId === o.id}
                       onClick={() =>
-                        patchOrder(o.id, {
-                          action: "push_carrier",
-                          carrier: draft.carrier.toLowerCase().includes("ghtk")
-                            ? "ghtk"
-                            : "ghn",
-                        })
+                        setExpandedOrderId(isExpanded ? null : o.id)
                       }
-                      className="px-2.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold inline-flex items-center gap-1"
-                      title="Đẩy đơn qua API GHN / GHTK"
+                      className="col-span-2 sm:col-span-1 sm:ml-auto px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-bold inline-flex items-center justify-center gap-1"
                     >
-                      <Truck className="w-3.5 h-3.5" />
-                      Đẩy GHN/GHTK
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setVoidTarget(o);
-                        setVoidNote("");
-                      }}
-                      className="px-2.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold inline-flex items-center gap-1"
-                    >
-                      <Ban className="w-3.5 h-3.5" />
-                      Void
+                      Vận đơn & Khác
+                      {isExpanded ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
                     </button>
                   </div>
+
+                  {isExpanded && (
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+                      <div className="flex gap-1.5 flex-1">
+                        <input
+                          value={draft.carrier}
+                          onChange={(e) =>
+                            setCarrierDrafts((p) => ({
+                              ...p,
+                              [o.id]: { ...draft, carrier: e.target.value },
+                            }))
+                          }
+                          placeholder="ĐVVC"
+                          className="w-24 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                        />
+                        <input
+                          value={draft.tracking}
+                          onChange={(e) =>
+                            setCarrierDrafts((p) => ({
+                              ...p,
+                              [o.id]: { ...draft, tracking: e.target.value },
+                            }))
+                          }
+                          placeholder="Mã vận đơn..."
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingId === o.id}
+                          onClick={() =>
+                            patchOrder(o.id, {
+                              shipping_carrier: draft.carrier,
+                              tracking_code: draft.tracking,
+                            })
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                          title="Lưu mã vận đơn"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          Lưu
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddItemsTarget(o);
+                            setExtraLines([
+                              {
+                                product_id: "",
+                                product_name: "",
+                                quantity: 1,
+                                unit_price: "",
+                              },
+                            ]);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Thêm món
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingId === o.id}
+                          onClick={() =>
+                            patchOrder(o.id, {
+                              action: "push_carrier",
+                              carrier: draft.carrier
+                                .toLowerCase()
+                                .includes("ghtk")
+                                ? "ghtk"
+                                : "ghn",
+                            })
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Truck className="w-3.5 h-3.5" />
+                          Đẩy GHN/GHTK
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVoidTarget(o);
+                            setVoidNote("");
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                          Hủy (Void)
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2809,7 +2878,9 @@ export function OrdersManager({
                         ✓ Đã nhận tiền ngay (trừ công nợ luôn)
                       </option>
                       <option value="unpaid">
-                        Chưa thu — Tạo link VietQR 24h gửi khách
+                        {recMethod === "vietqr"
+                          ? "Chưa thu — Tạo link VietQR 24h gửi khách"
+                          : "Chưa thu — Tạo phiếu chờ thu tiền mặt"}
                       </option>
                     </select>
                   </div>
@@ -2839,7 +2910,13 @@ export function OrdersManager({
                           ? formatVnd(Number(recAmount))
                           : ""
                       }`
-                    : `Tạo Phiếu thu & Copy link VietQR ${
+                    : recMethod === "vietqr"
+                    ? `Tạo Phiếu thu & Copy link VietQR ${
+                        Number(recAmount) > 0
+                          ? formatVnd(Number(recAmount))
+                          : ""
+                      }`
+                    : `Tạo Phiếu chờ thu Tiền mặt ${
                         Number(recAmount) > 0
                           ? formatVnd(Number(recAmount))
                           : ""
@@ -2935,12 +3012,48 @@ export function OrdersManager({
                           <button
                             type="button"
                             disabled={recBusy}
-                            onClick={() => handleVoidOrderReceipt(r)}
+                            onClick={() => {
+                              setVoidingRecId(r.id);
+                              setVoidingRecReason("Phiếu thu tạo trùng");
+                            }}
                             className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold text-[11px]"
                           >
                             Hủy
                           </button>
                         </div>
+
+                        {voidingRecId === r.id && (
+                          <div className="w-full pt-2 mt-1 border-t border-slate-200 flex flex-wrap items-center gap-1.5">
+                            <input
+                              value={voidingRecReason}
+                              onChange={(e) =>
+                                setVoidingRecReason(e.target.value)
+                              }
+                              placeholder="Lý do hủy phiếu..."
+                              className="flex-1 min-w-[140px] px-2.5 py-1 rounded-lg border border-red-200 bg-white text-xs"
+                            />
+                            <button
+                              type="button"
+                              disabled={recBusy}
+                              onClick={() =>
+                                handleVoidOrderReceipt(r, voidingRecReason)
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-[11px]"
+                            >
+                              Xác nhận hủy
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setVoidingRecId(null);
+                                setVoidingRecReason("");
+                              }}
+                              className="px-2 py-1 rounded-lg bg-slate-200 text-slate-700 font-bold text-[11px]"
+                            >
+                              Thôi
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
