@@ -147,7 +147,22 @@ export function OrdersManager({
   const [existingPoToOverwrite, setExistingPoToOverwrite] = useState<{
     id: string;
     order_code: string;
+    customer_name: string;
+    phone: string;
+    address_detail: string;
+    total_amount: number;
+    status: string;
+    created_at: string;
+    items: {
+      id: string;
+      product_name: string;
+      quantity: number;
+      unit_price: number;
+    }[];
   } | null>(null);
+  const [duplicateResolution, setDuplicateResolution] = useState<
+    "none" | "overwrite" | "append" | "create_new"
+  >("none");
   const pdfInputRef = useRef<HTMLInputElement>(null);
 
   // Modal Thêm món vào Đơn / PO có sẵn
@@ -457,9 +472,19 @@ export function OrdersManager({
           ? {
               id: data.existing_order.id,
               order_code: data.existing_order.order_code,
+              customer_name: data.existing_order.customer_name || "",
+              phone: data.existing_order.phone || "",
+              address_detail: data.existing_order.address_detail || "",
+              total_amount: Number(data.existing_order.total_amount || 0),
+              status: data.existing_order.status || "",
+              created_at: data.existing_order.created_at || "",
+              items: Array.isArray(data.existing_order.items)
+                ? data.existing_order.items
+                : [],
             }
           : null
       );
+      setDuplicateResolution("none");
       setCreateOpen(true);
     } catch (err) {
       alert(err instanceof Error ? err.message : "Lỗi đọc file PDF PO.");
@@ -648,6 +673,7 @@ export function OrdersManager({
               setCreateNote("");
               setPdfSummary(null);
               setExistingPoToOverwrite(null);
+              setDuplicateResolution("none");
               setCreateLines([
                 { product_id: "", product_name: "", quantity: 1, unit_price: "" },
               ]);
@@ -1740,22 +1766,72 @@ export function OrdersManager({
                   unit_price: l.unit_price ? Number(l.unit_price) : 0,
                 }));
 
-                // Nếu mã PO đã tồn tại (đọc từ PDF trùng mã) -> cập nhật đè vào PO cũ luôn
+                // Nếu mã PO đã tồn tại trong DB -> bắt buộc Admin chọn rõ phương án, KHÔNG bao giờ tự ghi đè âm thầm!
                 if (existingPoToOverwrite) {
-                  const ok = await patchOrder(existingPoToOverwrite.id, {
-                    action: "update_order",
-                    customer_name: createName,
-                    phone: createPhone,
-                    address_detail: createAddress,
-                    note: createNote,
-                    items: payloadItems,
-                  });
-                  if (ok) {
-                    setCreateOpen(false);
-                    setExistingPoToOverwrite(null);
-                    setPdfSummary(null);
+                  if (duplicateResolution === "none") {
+                    alert(
+                      `Mã ${existingPoToOverwrite.order_code} đã có sẵn trong DB. Vui lòng chọn rõ: Ghi đè, Ghi thêm dòng mới, hoặc Tạo đơn mới riêng biệt!`
+                    );
+                    return;
                   }
-                  return;
+
+                  if (duplicateResolution === "overwrite") {
+                    const nextTotal = payloadItems.reduce(
+                      (s, it) => s + it.unit_price * it.quantity,
+                      0
+                    );
+                    const confirmed = confirm(
+                      `XÁC NHẬN GHI ĐÈ ĐƠN ${existingPoToOverwrite.order_code}?\n\n` +
+                        `• Dữ liệu CŨ trong DB (${existingPoToOverwrite.items.length} dòng — Tổng ${formatVnd(
+                          existingPoToOverwrite.total_amount
+                        )}) sẽ bị THAY THẾ hoàn toàn bởi:\n` +
+                        `• Dữ liệu MỚI (${payloadItems.length} dòng — Tổng ${formatVnd(
+                          nextTotal
+                        )}).\n\nBấm OK để xác nhận ghi đè, hoặc Cancel để hủy.`
+                    );
+                    if (!confirmed) return;
+
+                    const ok = await patchOrder(existingPoToOverwrite.id, {
+                      action: "update_order",
+                      customer_name: createName,
+                      phone: createPhone,
+                      address_detail: createAddress,
+                      note: createNote,
+                      items: payloadItems,
+                    });
+                    if (ok) {
+                      setCreateOpen(false);
+                      setExistingPoToOverwrite(null);
+                      setDuplicateResolution("none");
+                      setPdfSummary(null);
+                    }
+                    return;
+                  }
+
+                  if (duplicateResolution === "append") {
+                    const ok = await patchOrder(existingPoToOverwrite.id, {
+                      action: "add_items",
+                      items: payloadItems,
+                    });
+                    if (ok) {
+                      setCreateOpen(false);
+                      setExistingPoToOverwrite(null);
+                      setDuplicateResolution("none");
+                      setPdfSummary(null);
+                    }
+                    return;
+                  }
+
+                  // duplicateResolution === "create_new"
+                  if (
+                    createCode.trim().toUpperCase() ===
+                    existingPoToOverwrite.order_code.toUpperCase()
+                  ) {
+                    alert(
+                      `Để tạo đơn mới riêng biệt (giữ nguyên đơn cũ), vui lòng đổi Mã đơn / Mã PO sang mã khác (VD: ${existingPoToOverwrite.order_code}-2).`
+                    );
+                    return;
+                  }
                 }
 
                 const res = await fetch("/api/admin/orders", {
@@ -1840,18 +1916,140 @@ export function OrdersManager({
                     </span>
                   )}
                 </div>
-                {existingPoToOverwrite && (
-                  <div className="text-indigo-800 font-semibold">
-                    ℹ️ Mã <b>{existingPoToOverwrite.order_code}</b> đã có sẵn trong
-                    Đơn hàng — bấm Lưu bên dưới sẽ cập nhật đầy đủ sản phẩm & giá
-                    từ PDF vào PO cũ (không tạo trùng).
-                  </div>
-                )}
                 {pdfSummary.warnings.map((w, i) => (
                   <div key={i} className="text-amber-800">
                     • {w}
                   </div>
                 ))}
+              </div>
+            )}
+
+            {/* Cảnh báo trùng mã PO trong DB: đối chiếu CŨ vs MỚI & bắt buộc chọn 1 trong 3 phương án */}
+            {existingPoToOverwrite && (
+              <div className="p-3.5 rounded-2xl border-2 border-red-300 bg-red-50/70 space-y-3 text-xs">
+                <div className="font-extrabold text-red-800 flex items-center justify-between gap-2">
+                  <span>
+                    ⚠️ CẢNH BÁO TRÙNG MÃ: Đơn {existingPoToOverwrite.order_code}{" "}
+                    đã tồn tại trong hệ thống!
+                  </span>
+                </div>
+
+                {/* Đối chiếu chi tiết dữ liệu CŨ trong DB */}
+                <div className="p-2.5 rounded-xl bg-white border border-red-200 space-y-1">
+                  <div className="font-bold text-slate-700 flex flex-wrap justify-between gap-2">
+                    <span>
+                      Dữ liệu HIỆN CÓ trong DB ({existingPoToOverwrite.customer_name}
+                      {existingPoToOverwrite.phone
+                        ? ` • ${existingPoToOverwrite.phone}`
+                        : ""}
+                      ):
+                    </span>
+                    <span className="text-red-600 font-black">
+                      Tổng cũ: {formatVnd(existingPoToOverwrite.total_amount)}
+                    </span>
+                  </div>
+                  <ul className="space-y-0.5 text-[11px] text-slate-600 pl-2">
+                    {existingPoToOverwrite.items.map((it) => (
+                      <li key={it.id} className="flex justify-between gap-2">
+                        <span>
+                          • <b>×{it.quantity}</b> {it.product_name}
+                        </span>
+                        <span className="font-semibold shrink-0">
+                          {formatVnd(Number(it.unit_price) * it.quantity)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {/* 3 lựa chọn xử lý rõ ràng — mặc định KHÔNG tự ghi đè */}
+                <div className="space-y-1.5">
+                  <div className="font-bold text-red-900">
+                    Chọn cách xử lý để tránh mất dữ liệu cũ (* bắt buộc chọn):
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDuplicateResolution("append");
+                        setCreateCode(existingPoToOverwrite.order_code);
+                      }}
+                      className={`p-2.5 rounded-xl border text-left transition ${
+                        duplicateResolution === "append"
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-white text-slate-700 border-slate-200 hover:bg-indigo-50"
+                      }`}
+                    >
+                      <div className="font-extrabold">
+                        1. Ghi thêm thành dòng mới
+                      </div>
+                      <div
+                        className={`text-[11px] mt-0.5 ${
+                          duplicateResolution === "append"
+                            ? "text-indigo-100"
+                            : "text-slate-500"
+                        }`}
+                      >
+                        Giữ nguyên dòng cũ, cộng thêm dòng mới vào{" "}
+                        {existingPoToOverwrite.order_code}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDuplicateResolution("create_new");
+                        setCreateCode(`${existingPoToOverwrite.order_code}-2`);
+                      }}
+                      className={`p-2.5 rounded-xl border text-left transition ${
+                        duplicateResolution === "create_new"
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-white text-slate-700 border-slate-200 hover:bg-emerald-50"
+                      }`}
+                    >
+                      <div className="font-extrabold">
+                        2. Tạo thành đơn mới
+                      </div>
+                      <div
+                        className={`text-[11px] mt-0.5 ${
+                          duplicateResolution === "create_new"
+                            ? "text-emerald-100"
+                            : "text-slate-500"
+                        }`}
+                      >
+                        Giữ nguyên PO cũ, lưu thành mã mới (VD:{" "}
+                        {existingPoToOverwrite.order_code}-2)
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDuplicateResolution("overwrite");
+                        setCreateCode(existingPoToOverwrite.order_code);
+                      }}
+                      className={`p-2.5 rounded-xl border text-left transition ${
+                        duplicateResolution === "overwrite"
+                          ? "bg-red-600 text-white border-red-600"
+                          : "bg-white text-red-700 border-red-200 hover:bg-red-50"
+                      }`}
+                    >
+                      <div className="font-extrabold">
+                        3. Ghi đè lên PO cũ
+                      </div>
+                      <div
+                        className={`text-[11px] mt-0.5 ${
+                          duplicateResolution === "overwrite"
+                            ? "text-red-100"
+                            : "text-red-600/80"
+                        }`}
+                      >
+                        Thay toàn bộ {existingPoToOverwrite.items.length} dòng
+                        cũ bằng dữ liệu từ PDF
+                      </div>
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1989,13 +2187,27 @@ export function OrdersManager({
                 </button>
                 <button
                   type="submit"
-                  disabled={createBusy}
-                  className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold disabled:opacity-50"
+                  disabled={
+                    createBusy ||
+                    (Boolean(existingPoToOverwrite) &&
+                      duplicateResolution === "none")
+                  }
+                  className={`px-5 py-2.5 rounded-xl text-white text-sm font-bold disabled:opacity-50 ${
+                    existingPoToOverwrite && duplicateResolution === "overwrite"
+                      ? "bg-red-600 hover:bg-red-700"
+                      : "bg-brand-600 hover:bg-brand-700"
+                  }`}
                 >
                   {createBusy
                     ? "Đang lưu..."
                     : existingPoToOverwrite
-                    ? `Cập nhật PO ${existingPoToOverwrite.order_code}`
+                    ? duplicateResolution === "none"
+                      ? "Hãy chọn 1 trong 3 cách xử lý ở trên"
+                      : duplicateResolution === "overwrite"
+                      ? `Xác nhận GHI ĐÈ ${existingPoToOverwrite.order_code}`
+                      : duplicateResolution === "append"
+                      ? `Ghi thêm dòng vào ${existingPoToOverwrite.order_code}`
+                      : `Tạo đơn mới (${createCode || "DH..."})`
                     : "Tạo đơn / Đơn PO"}
                 </button>
               </div>

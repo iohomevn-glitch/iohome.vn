@@ -56,7 +56,9 @@ export async function POST(request: Request) {
       parsed.order_code
         ? supabase
             .from("orders")
-            .select("id, order_code, total_amount, customer_name, phone")
+            .select(
+              "id, order_code, total_amount, customer_name, phone, address_detail, status, created_at, items:order_items(id, product_name, quantity, unit_price)"
+            )
             .ilike("order_code", parsed.order_code)
             .maybeSingle()
         : Promise.resolve({ data: null }),

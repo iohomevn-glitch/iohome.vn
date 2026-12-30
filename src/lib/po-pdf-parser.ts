@@ -206,6 +206,25 @@ export async function parseIohomePoPdf(
     );
   }
 
+  // Phát hiện & chặn nhầm loại chứng từ (VD: PHIẾU GIAO HÀNG không có Đơn giá / Thành tiền)
+  const isDeliveryNote =
+    /\bPHIẾU\s+GIAO\s+HÀNG\b/i.test(fullText) ||
+    /Số\s*phiếu\s*[:\-]?\s*PGH[-_]/i.test(fullText);
+  const hasPriceColumns =
+    /Đơn\s*giá/i.test(fullText) && /Thành\s*tiền/i.test(fullText);
+
+  if (isDeliveryNote && !hasPriceColumns) {
+    const mPgh = fullText.match(/Số\s*phiếu\s*[:\-]?\s*([A-Z0-9\-_]+)/i);
+    const mRefPo = fullText.match(/Theo\s*báo\s*giá\s*số\s*[:\-]?\s*([A-Z0-9\-_]+)/i);
+    const pghLabel = mPgh ? ` (${mPgh[1].toUpperCase()})` : "";
+    const refLabel = mRefPo
+      ? ` — tham chiếu báo giá ${mRefPo[1].toUpperCase()}`
+      : "";
+    throw new Error(
+      `File này là PHIẾU GIAO HÀNG${pghLabel}${refLabel}, KHÔNG có cột Đơn giá / Thành tiền nên hệ thống đã chặn không nhập để tránh ghi đè mất giá trị đơn PO cũ. Vui lòng chọn đúng file BẢNG BÁO GIÁ / PO!`
+    );
+  }
+
   // =========================================================================
   // 1. BÓC THÔNG TIN HEADER (TRANG 1)
   // =========================================================================
@@ -305,9 +324,10 @@ export async function parseIohomePoPdf(
     .trim();
   paymentNote = paymentParts.join(" ").replace(/\s+/g, " ").trim();
 
-  // Fallback regex toàn văn nếu layout hơi lệch cột
+  // Fallback regex toàn văn nếu layout hơi lệch cột (nhưng bỏ qua cụm "Theo báo giá số: PO-...")
   if (!orderCode) {
-    const m = fullText.match(/\b(PO[-_][A-Z0-9\-_]{3,})\b/i);
+    const cleanedForPo = fullText.replace(/Theo\s*báo\s*giá\s*số\s*[:\-]?\s*PO[-_A-Z0-9]+/gi, "");
+    const m = cleanedForPo.match(/\b(PO[-_][A-Z0-9\-_]{3,})\b/i);
     if (m) orderCode = m[1].toUpperCase();
   }
   if (!customerName) {
@@ -558,6 +578,13 @@ export async function parseIohomePoPdf(
         warranty_months: guessWarrantyMonths(sku, title),
       });
     }
+  }
+
+  // Tuyệt đối không trả dữ liệu rỗng để tránh người dùng vô tình ghi đè trắng đơn hàng cũ
+  if (parsedItems.length === 0) {
+    throw new Error(
+      "File PDF không đúng định dạng Bảng Báo Giá / PO của IOHOME hoặc không đọc được dòng sản phẩm hợp lệ nào (0 sản phẩm). Hệ thống đã dừng lại, không thay đổi dữ liệu trong DB."
+    );
   }
 
   // =========================================================================
