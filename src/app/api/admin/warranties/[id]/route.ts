@@ -3,6 +3,11 @@ import { requireAdmin } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { addMonthsToDate } from "@/lib/warranty";
 import { formatDateVN } from "@/lib/format";
+import { canonicalizeUid, unmask12 } from "@/lib/uid-cipher";
+import {
+  findWarrantyByUidFlexible,
+  getWarrantyCipherSettings,
+} from "@/lib/warranty-service";
 
 function parseVnDate(raw: unknown): Date | null {
   const s = String(raw || "").trim();
@@ -46,6 +51,113 @@ export async function PATCH(
       );
     }
 
+    const now = new Date();
+
+    // Action 1: Soft-void 1 mã UID lỡ quét nhầm vào PO (không xóa cứng)
+    if (body.action === "void") {
+      const reason =
+        String(body.reason || "").trim() || "Admin gỡ mã UID quét nhầm";
+      const auditNote = `[Admin ${admin.profile.full_name} gỡ/void ngày ${formatDateVN(
+        now.toISOString()
+      )}: ${reason}]`;
+      const mergedNote = existing.note
+        ? `${existing.note} | ${auditNote}`
+        : auditNote;
+
+      const { data: updated, error: updErr } = await supabase
+        .from("device_warranties")
+        .update({ status: "void", note: mergedNote })
+        .eq("id", id)
+        .select("*")
+        .single();
+
+      if (updErr || !updated) {
+        return NextResponse.json(
+          { error: updErr?.message || "Không thể gỡ mã UID." },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        warranty: updated,
+        message: `Đã gỡ (void) mã UID ${updated.uid} khỏi danh sách bảo hành.`,
+      });
+    }
+
+    // Action 2: Sửa mã UID lỡ nhập/bắn nhầm ngay tại chỗ
+    if (body.action === "edit_uid") {
+      const rawNewUid = String(body.new_uid || "").trim();
+      const allowLegacy = Boolean(body.allow_legacy);
+      if (!rawNewUid) {
+        return NextResponse.json(
+          { error: "Vui lòng nhập mã UID mới." },
+          { status: 400 }
+        );
+      }
+
+      const { secretKeyHex } = await getWarrantyCipherSettings();
+      let nextUid = canonicalizeUid(rawNewUid);
+      let nextDecodedSerial = existing.decoded_serial;
+      let nextSerialSku = existing.serial_sku;
+
+      const decoded = secretKeyHex ? unmask12(rawNewUid, secretKeyHex) : null;
+      if (decoded?.ok && decoded.data) {
+        nextUid = decoded.data.uidFormatted;
+        nextDecodedSerial = decoded.data.serial;
+        nextSerialSku = decoded.data.serialSku;
+      } else if (!allowLegacy) {
+        return NextResponse.json(
+          {
+            error:
+              decoded?.error ||
+              "Mã UID mới không đúng chuẩn Mask12 (tick 'Cho phép mã chưa Mask12' nếu dùng Serial cũ).",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (nextUid !== existing.uid) {
+        const dup = await findWarrantyByUidFlexible(nextUid);
+        if (dup && dup.id !== existing.id) {
+          return NextResponse.json(
+            { error: `Mã UID ${dup.uid} đã tồn tại trên hệ thống.` },
+            { status: 409 }
+          );
+        }
+      }
+
+      const auditNote = `[Admin ${admin.profile.full_name} sửa UID ${existing.uid} → ${nextUid} ngày ${formatDateVN(
+        now.toISOString()
+      )}]`;
+      const mergedNote = existing.note
+        ? `${existing.note} | ${auditNote}`
+        : auditNote;
+
+      const { data: updated, error: updErr } = await supabase
+        .from("device_warranties")
+        .update({
+          uid: nextUid,
+          decoded_serial: nextDecodedSerial,
+          serial_sku: nextSerialSku,
+          note: mergedNote,
+        })
+        .eq("id", id)
+        .select("*")
+        .single();
+
+      if (updErr || !updated) {
+        return NextResponse.json(
+          { error: updErr?.message || "Không thể sửa mã UID." },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        warranty: updated,
+        message: `Đã sửa mã UID ${existing.uid} → ${updated.uid}!`,
+      });
+    }
+
     const activatedDate =
       parseVnDate(body.activated_at) || new Date(existing.activated_at);
     const months = Math.max(
@@ -66,7 +178,6 @@ export async function PATCH(
       );
     }
 
-    const now = new Date();
     let nextStatus = existing.status;
     if (body.activate_now === true || existing.status === "pending") {
       if (body.activate_now === true) {

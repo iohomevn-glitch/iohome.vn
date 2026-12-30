@@ -15,7 +15,6 @@ import {
   Save,
   Search,
   Send,
-  Trash2,
   Truck,
   X,
 } from "lucide-react";
@@ -23,10 +22,25 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Order, OrderStatus, Product } from "@/types/database";
 import { QrUidScanner } from "@/components/shared/QrUidScanner";
 import {
+  OrderLineRowsEditor,
+  type DraftOrderLine,
+} from "@/components/admin/OrderLineRowsEditor";
+import {
   formatDateTimeVN,
   formatVnd,
   generateBusinessCode,
 } from "@/lib/format";
+
+const NON_DEVICE_LINE_RE =
+  /thuế\s*gtgt|\bvat\b|phí lắp đặt|phí cấu hình|phí vận chuyển|phí ship|chiết khấu|giảm giá/i;
+
+function countExpectedDeviceQty(items?: Order["items"]): number {
+  if (!Array.isArray(items) || items.length === 0) return 0;
+  return items.reduce((sum, it) => {
+    if (NON_DEVICE_LINE_RE.test(it.product_name || "")) return sum;
+    return sum + Math.max(0, Number(it.quantity) || 0);
+  }, 0);
+}
 
 const ORDER_STATUSES: { value: OrderStatus; label: string; cls: string }[] = [
   { value: "new", label: "Mới đặt", cls: "bg-blue-100 text-blue-800" },
@@ -36,15 +50,6 @@ const ORDER_STATUSES: { value: OrderStatus; label: string; cls: string }[] = [
   { value: "cancelled", label: "Đã hủy", cls: "bg-slate-200 text-slate-700" },
   { value: "void", label: "Soft-Void", cls: "bg-red-100 text-red-700" },
 ];
-
-interface DraftOrderLine {
-  id?: string;
-  product_id: string;
-  product_name: string;
-  variant_name?: string;
-  quantity: number;
-  unit_price: string; // string để cho phép bỏ trống (= 0)
-}
 
 export interface WarrantyPoBatch {
   po_code: string;
@@ -73,6 +78,8 @@ export function OrdersManager({
   adminId: string;
 }) {
   const [orders, setOrders] = useState<Order[]>(initialOrders);
+  const [poBatches, setPoBatches] =
+    useState<WarrantyPoBatch[]>(warrantyPoBatches);
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [copiedId, setCopiedId] = useState("");
@@ -90,6 +97,10 @@ export function OrdersManager({
   const [scanUid, setScanUid] = useState("");
   const [scanBatchText, setScanBatchText] = useState("");
   const [scanAllowLegacy, setScanAllowLegacy] = useState(false);
+  const [scanOverrideFull, setScanOverrideFull] = useState(false);
+  const [editingUidRowId, setEditingUidRowId] = useState<string | null>(null);
+  const [editingUidValue, setEditingUidValue] = useState("");
+  const [uidActionBusy, setUidActionBusy] = useState(false);
   const [scanItemIdx, setScanItemIdx] = useState(0);
   const [scanWarrantyMonths, setScanWarrantyMonths] = useState(12);
   const [scanSaving, setScanSaving] = useState(false);
@@ -164,11 +175,11 @@ export function OrdersManager({
 
   const warrantyBatchByCode = useMemo(() => {
     const map = new Map<string, WarrantyPoBatch>();
-    for (const b of warrantyPoBatches) {
+    for (const b of poBatches) {
       map.set(b.po_code.toUpperCase(), b);
     }
     return map;
-  }, [warrantyPoBatches]);
+  }, [poBatches]);
 
   // Các lô PO mới chỉ nhập bên Bảo hành UID (chưa có bản ghi đơn hàng phụ kiện bên bảng orders)
   const unlinkedPoBatches = useMemo(() => {
@@ -176,7 +187,7 @@ export function OrdersManager({
       orders.map((o) => o.order_code.toUpperCase())
     );
     const q = search.trim().toLowerCase();
-    return warrantyPoBatches.filter((b) => {
+    return poBatches.filter((b) => {
       if (existingCodes.has(b.po_code.toUpperCase())) return false;
       if (!q) return true;
       return (
@@ -190,7 +201,117 @@ export function OrdersManager({
         )
       );
     });
-  }, [warrantyPoBatches, orders, search]);
+  }, [poBatches, orders, search]);
+
+  function appendDevicesToPoBatch(
+    order: Order,
+    newDevices: { id: string; uid: string; product_name: string; brand?: string; status?: string }[]
+  ) {
+    if (newDevices.length === 0) return;
+    const code = order.order_code.toUpperCase();
+    setPoBatches((prev) => {
+      const idx = prev.findIndex((b) => b.po_code.toUpperCase() === code);
+      const mapped = newDevices.map((d) => ({
+        id: d.id,
+        uid: d.uid,
+        product_name: d.product_name,
+        brand: d.brand || "iohome",
+        status: d.status || "pending",
+      }));
+      if (idx === -1) {
+        return [
+          {
+            po_code: code,
+            customer_name: order.customer_name,
+            phone: order.phone,
+            address: order.address_detail,
+            sold_at: order.created_at,
+            devices: mapped,
+          },
+          ...prev,
+        ];
+      }
+      return prev.map((b, i) =>
+        i === idx ? { ...b, devices: [...mapped, ...b.devices] } : b
+      );
+    });
+  }
+
+  async function handleVoidPoUid(poCode: string, warrantyId: string, uid: string) {
+    if (!confirm(`Gỡ (void) mã UID ${uid} khỏi đơn ${poCode} để quét lại mã khác?`)) {
+      return;
+    }
+    setUidActionBusy(true);
+    try {
+      const res = await fetch(`/api/admin/warranties/${warrantyId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "void",
+          reason: `Gỡ mã quét nhầm trên đơn ${poCode}`,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Không gỡ được mã UID.");
+      setPoBatches((prev) =>
+        prev
+          .map((b) =>
+            b.po_code.toUpperCase() === poCode.toUpperCase()
+              ? { ...b, devices: b.devices.filter((d) => d.id !== warrantyId) }
+              : b
+          )
+          .filter((b) => b.devices.length > 0)
+      );
+      setScanMsg({ ok: true, text: data.message });
+    } catch (err) {
+      setScanMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : "Lỗi gỡ mã UID.",
+      });
+    } finally {
+      setUidActionBusy(false);
+    }
+  }
+
+  async function handleSaveEditedPoUid(poCode: string, warrantyId: string) {
+    if (!editingUidValue.trim()) return;
+    setUidActionBusy(true);
+    try {
+      const res = await fetch(`/api/admin/warranties/${warrantyId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "edit_uid",
+          new_uid: editingUidValue.trim(),
+          allow_legacy: scanAllowLegacy,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Không sửa được mã UID.");
+      setPoBatches((prev) =>
+        prev.map((b) =>
+          b.po_code.toUpperCase() === poCode.toUpperCase()
+            ? {
+                ...b,
+                devices: b.devices.map((d) =>
+                  d.id === warrantyId ? { ...d, uid: data.warranty.uid } : d
+                ),
+              }
+            : b
+        )
+      );
+      setEditingUidRowId(null);
+      setEditingUidValue("");
+      setScanMsg({ ok: true, text: data.message });
+    } catch (err) {
+      setScanMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : "Lỗi sửa mã UID.",
+      });
+    } finally {
+      setUidActionBusy(false);
+    }
+  }
 
   function copyShippingInfo(o: Order) {
     const itemsText = (o.items || [])
@@ -615,11 +736,46 @@ export function OrdersManager({
                     <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold uppercase">
                       {o.payment_method}
                     </span>
-                    {linkedBatch && (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
-                        +{linkedBatch.devices.length} thiết bị UID bảo hành
-                      </span>
-                    )}
+                    {linkedBatch && (() => {
+                      const expectedQty = countExpectedDeviceQty(o.items);
+                      const scannedCount = linkedBatch.devices.length;
+                      const isFull =
+                        expectedQty > 0 && scannedCount >= expectedQty;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScanOrderTarget(o);
+                            setScanTab("single");
+                            setScanMode("pending_7d");
+                            setScanSoldDate(
+                              o.created_at ? o.created_at.slice(0, 10) : ""
+                            );
+                            setScanUid("");
+                            setScanBatchText("");
+                            setScanAllowLegacy(false);
+                            setScanOverrideFull(false);
+                            setEditingUidRowId(null);
+                            setScanItemIdx(0);
+                            setScanWarrantyMonths(12);
+                            setScanMsg(null);
+                            setScannedUidsInSession([]);
+                          }}
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                            isFull
+                              ? "bg-emerald-100 hover:bg-emerald-200 text-emerald-800"
+                              : "bg-amber-100 hover:bg-amber-200 text-amber-900"
+                          }`}
+                          title="Bấm để xem, sửa hoặc gỡ mã UID đã gắn cho đơn này"
+                        >
+                          {expectedQty > 0
+                            ? isFull
+                              ? `✓ Đủ ${scannedCount}/${expectedQty} UID (Xem/Sửa)`
+                              : `UID: ${scannedCount}/${expectedQty} (Xem/Sửa)`
+                            : `+${scannedCount} thiết bị UID (Xem/Sửa)`}
+                        </button>
+                      );
+                    })()}
                   </div>
                   <div className="font-bold text-slate-900 mt-1">
                     {o.customer_name} •{" "}
@@ -818,6 +974,8 @@ export function OrdersManager({
                         setScanUid("");
                         setScanBatchText("");
                         setScanAllowLegacy(false);
+                        setScanOverrideFull(false);
+                        setEditingUidRowId(null);
                         setScanItemIdx(0);
                         setScanWarrantyMonths(12);
                         setScanMsg(null);
@@ -929,11 +1087,28 @@ export function OrdersManager({
       )}
 
       {/* Modal Quét / Dán hàng loạt mã UID xuất bán gắn đơn hàng / PO */}
-      {scanOrderTarget && (
+      {scanOrderTarget && (() => {
+        const existingPoDevices =
+          warrantyBatchByCode.get(scanOrderTarget.order_code.toUpperCase())
+            ?.devices || [];
+        const expectedOrderQty = countExpectedDeviceQty(scanOrderTarget.items);
+        const alreadyScannedCount = existingPoDevices.length;
+        const isOrderFull =
+          expectedOrderQty > 0 && alreadyScannedCount >= expectedOrderQty;
+        const scanLocked = isOrderFull && !scanOverrideFull;
+
+        return (
         <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              if (scanLocked) {
+                setScanMsg({
+                  ok: false,
+                  text: `Đơn ${scanOrderTarget.order_code} đã quét đủ ${alreadyScannedCount}/${expectedOrderQty} thiết bị UID. Nếu cần thêm ngoại lệ, hãy tick mở khóa bên dưới.`,
+                });
+                return;
+              }
               setScanSaving(true);
               setScanMsg(null);
               try {
@@ -954,6 +1129,17 @@ export function OrdersManager({
                     .filter(Boolean);
                   if (uids.length === 0) {
                     throw new Error("Vui lòng dán ít nhất 1 mã UID.");
+                  }
+                  if (
+                    !scanOverrideFull &&
+                    expectedOrderQty > 0 &&
+                    alreadyScannedCount + uids.length > expectedOrderQty
+                  ) {
+                    throw new Error(
+                      `Đơn chỉ còn thiếu ${
+                        expectedOrderQty - alreadyScannedCount
+                      } mã UID (đang dán ${uids.length} mã). Kiểm tra lại hoặc tick mở khóa nếu cố ý quét thêm.`
+                    );
                   }
                   const res = await fetch(
                     "/api/admin/warranties/batch-scan-sale",
@@ -982,7 +1168,11 @@ export function OrdersManager({
                   const data = await res.json();
                   if (!res.ok)
                     throw new Error(data.error || "Lưu lô UID thất bại.");
-                  const added = (data.warranties || []).map(
+                  const createdWarranties = Array.isArray(data.warranties)
+                    ? data.warranties
+                    : [];
+                  appendDevicesToPoBatch(scanOrderTarget, createdWarranties);
+                  const added = createdWarranties.map(
                     (w: { uid: string; product_name: string }) =>
                       `${w.uid} (${w.product_name})`
                   );
@@ -1020,6 +1210,9 @@ export function OrdersManager({
                   const data = await res.json();
                   if (!res.ok)
                     throw new Error(data.error || "Quét UID thất bại.");
+                  if (data.warranty) {
+                    appendDevicesToPoBatch(scanOrderTarget, [data.warranty]);
+                  }
                   setScannedUidsInSession((prev) => [
                     `${data.warranty.uid} (${data.warranty.product_name})`,
                     ...prev,
@@ -1053,11 +1246,48 @@ export function OrdersManager({
               </button>
             </div>
 
-            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
-              <div>
-                Khách: <b>{scanOrderTarget.customer_name}</b>
-                {scanOrderTarget.phone ? ` (${scanOrderTarget.phone})` : ""}
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  Khách: <b>{scanOrderTarget.customer_name}</b>
+                  {scanOrderTarget.phone ? ` (${scanOrderTarget.phone})` : ""}
+                </div>
+                {expectedOrderQty > 0 && (
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                      isOrderFull
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-900"
+                    }`}
+                  >
+                    {isOrderFull
+                      ? `✓ Đã quét đủ ${alreadyScannedCount}/${expectedOrderQty} UID`
+                      : `Tiến độ: ${alreadyScannedCount}/${expectedOrderQty} (thiếu ${
+                          expectedOrderQty - alreadyScannedCount
+                        })`}
+                  </span>
+                )}
               </div>
+
+              {isOrderFull && (
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1.5">
+                  <div className="font-bold">
+                    ✓ Đơn {scanOrderTarget.order_code} đã quét đủ{" "}
+                    {alreadyScannedCount}/{expectedOrderQty} thiết bị! Đã khóa
+                    chống quét nhầm dư.
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={scanOverrideFull}
+                      onChange={(e) => setScanOverrideFull(e.target.checked)}
+                      className="rounded border-emerald-400"
+                    />
+                    Mở khóa cho phép quét bổ sung vượt số lượng đơn (Chỉ Admin)
+                  </label>
+                </div>
+              )}
+
               <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   type="button"
@@ -1224,11 +1454,13 @@ export function OrdersManager({
               )}
               <button
                 type="submit"
-                disabled={scanSaving}
+                disabled={scanSaving || scanLocked}
                 className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm disabled:opacity-50"
               >
                 {scanSaving
                   ? "Đang xác thực & lưu..."
+                  : scanLocked
+                  ? `Đã đủ ${alreadyScannedCount}/${expectedOrderQty} UID`
                   : scanTab === "batch"
                   ? "Lưu hàng loạt UID vào PO"
                   : "Xác nhận gắn UID vào PO"}
@@ -1247,7 +1479,96 @@ export function OrdersManager({
               </div>
             )}
 
-            {scannedUidsInSession.length > 0 && (
+            {existingPoDevices.length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                <div className="text-[11px] font-extrabold text-slate-600 uppercase">
+                  Danh sách mã UID đã gắn cho {scanOrderTarget.order_code} (
+                  {existingPoDevices.length}) — Sửa / Gỡ nếu quét nhầm:
+                </div>
+                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                  {existingPoDevices.map((dev) => (
+                    <div
+                      key={dev.id}
+                      className="p-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      {editingUidRowId === dev.id ? (
+                        <div className="flex-1 flex items-center gap-1.5">
+                          <input
+                            value={editingUidValue}
+                            onChange={(e) => setEditingUidValue(e.target.value)}
+                            className="flex-1 min-w-[120px] px-2 py-1 rounded-lg border border-brand-300 bg-white font-mono text-xs uppercase"
+                            placeholder="Nhập mã UID mới..."
+                          />
+                          <button
+                            type="button"
+                            disabled={uidActionBusy}
+                            onClick={() =>
+                              handleSaveEditedPoUid(
+                                scanOrderTarget.order_code,
+                                dev.id
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-brand-600 text-white font-bold text-[11px]"
+                          >
+                            Lưu
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingUidRowId(null);
+                              setEditingUidValue("");
+                            }}
+                            className="px-2 py-1 rounded-lg bg-slate-200 text-slate-700 font-bold text-[11px]"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="min-w-0">
+                            <span className="font-mono font-bold text-brand-700">
+                              {dev.uid}
+                            </span>{" "}
+                            <span className="text-slate-600">
+                              • {dev.product_name}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={uidActionBusy}
+                              onClick={() => {
+                                setEditingUidRowId(dev.id);
+                                setEditingUidValue(dev.uid);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-[11px]"
+                            >
+                              Sửa UID
+                            </button>
+                            <button
+                              type="button"
+                              disabled={uidActionBusy}
+                              onClick={() =>
+                                handleVoidPoUid(
+                                  scanOrderTarget.order_code,
+                                  dev.id,
+                                  dev.uid
+                                )
+                              }
+                              className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold text-[11px]"
+                            >
+                              Gỡ
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {scannedUidsInSession.length > 0 && existingPoDevices.length === 0 && (
               <div className="space-y-1">
                 <div className="text-[11px] font-bold text-slate-500">
                   Đã gắn cho đơn này ({scannedUidsInSession.length}):
@@ -1261,7 +1582,8 @@ export function OrdersManager({
             )}
           </form>
         </div>
-      )}
+        );
+      })()}
 
       {/* Modal Tạo đơn hàng thủ công / Đơn PO (hỗ trợ nhập tự động từ PDF PO) */}
       {createOpen && (
@@ -1487,101 +1809,11 @@ export function OrdersManager({
                 </button>
               </div>
 
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                {createLines.map((line, idx) => (
-                  <div
-                    key={idx}
-                    className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-12 gap-2 items-center"
-                  >
-                    <select
-                      value={line.product_id}
-                      onChange={(e) => {
-                        const pid = e.target.value;
-                        const found = products.find((p) => p.id === pid);
-                        setCreateLines((prev) =>
-                          prev.map((row, i) =>
-                            i === idx
-                              ? {
-                                  ...row,
-                                  product_id: pid,
-                                  product_name: found
-                                    ? found.name
-                                    : row.product_name,
-                                }
-                              : row
-                          )
-                        );
-                      }}
-                      className="col-span-12 sm:col-span-4 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                    >
-                      <option value="">-- Nhập tay (Phụ kiện / Không SKU) --</option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          [{p.sku}] {p.name}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      required
-                      value={line.product_name}
-                      onChange={(e) =>
-                        setCreateLines((prev) =>
-                          prev.map((row, i) =>
-                            i === idx
-                              ? { ...row, product_name: e.target.value }
-                              : row
-                          )
-                        )
-                      }
-                      placeholder="Tên SP / Phụ kiện *"
-                      className="col-span-12 sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                    />
-                    <input
-                      required
-                      type="number"
-                      min={1}
-                      value={line.quantity}
-                      onChange={(e) =>
-                        setCreateLines((prev) =>
-                          prev.map((row, i) =>
-                            i === idx
-                              ? { ...row, quantity: Number(e.target.value) || 1 }
-                              : row
-                          )
-                        )
-                      }
-                      placeholder="SL"
-                      className="col-span-4 sm:col-span-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-center font-bold"
-                    />
-                    <input
-                      type="number"
-                      min={0}
-                      value={line.unit_price}
-                      onChange={(e) =>
-                        setCreateLines((prev) =>
-                          prev.map((row, i) =>
-                            i === idx
-                              ? { ...row, unit_price: e.target.value }
-                              : row
-                          )
-                        )
-                      }
-                      placeholder="Đơn giá (trống=0)"
-                      className="col-span-6 sm:col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={createLines.length <= 1}
-                      onClick={() =>
-                        setCreateLines((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="col-span-2 sm:col-span-1 p-1.5 text-red-500 hover:bg-red-50 rounded-lg disabled:opacity-30 flex justify-center"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+              <OrderLineRowsEditor
+                lines={createLines}
+                products={products}
+                onChange={setCreateLines}
+              />
             </div>
 
             <input
@@ -1606,17 +1838,8 @@ export function OrdersManager({
                   )}
                 </span>
               </div>
-              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={scanAllowLegacy}
-                onChange={(e) => setScanAllowLegacy(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              Cho phép mã chưa tạo Mask12 (Serial / UID cũ)
-            </label>
 
-            <div className="flex gap-2">
+              <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
@@ -1684,100 +1907,11 @@ export function OrdersManager({
               </button>
             </div>
 
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-              {extraLines.map((line, idx) => (
-                <div
-                  key={idx}
-                  className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-12 gap-2 items-center"
-                >
-                  <select
-                    value={line.product_id}
-                    onChange={(e) => {
-                      const pid = e.target.value;
-                      const found = products.find((p) => p.id === pid);
-                      setExtraLines((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? {
-                                ...row,
-                                product_id: pid,
-                                product_name: found
-                                  ? found.name
-                                  : row.product_name,
-                              }
-                            : row
-                        )
-                      );
-                    }}
-                    className="col-span-12 sm:col-span-4 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                  >
-                    <option value="">-- Nhập tay (Phụ kiện) --</option>
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        [{p.sku}] {p.name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    required
-                    value={line.product_name}
-                    onChange={(e) =>
-                      setExtraLines((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? { ...row, product_name: e.target.value }
-                            : row
-                        )
-                      )
-                    }
-                    placeholder="Tên SP / Phụ kiện *"
-                    className="col-span-12 sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                  />
-                  <input
-                    required
-                    type="number"
-                    min={1}
-                    value={line.quantity}
-                    onChange={(e) =>
-                      setExtraLines((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? { ...row, quantity: Number(e.target.value) || 1 }
-                            : row
-                        )
-                      )
-                    }
-                    className="col-span-4 sm:col-span-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-center font-bold"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    value={line.unit_price}
-                    onChange={(e) =>
-                      setExtraLines((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? { ...row, unit_price: e.target.value }
-                            : row
-                        )
-                      )
-                    }
-                    placeholder="Giá (trống=0)"
-                    className="col-span-6 sm:col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                  />
-                  <button
-                    type="button"
-                    disabled={extraLines.length <= 1}
-                    onClick={() =>
-                      setExtraLines((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="col-span-2 sm:col-span-1 p-1.5 text-red-500 hover:bg-red-50 rounded-lg disabled:opacity-30 flex justify-center"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
+            <OrderLineRowsEditor
+              lines={extraLines}
+              products={products}
+              onChange={setExtraLines}
+            />
 
             <div className="flex items-center justify-between">
               <button
@@ -1956,102 +2090,11 @@ export function OrdersManager({
                 </div>
               </div>
 
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                {editLines.map((line, idx) => (
-                  <div
-                    key={line.id || `new-${idx}`}
-                    className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-12 gap-2 items-center"
-                  >
-                    <select
-                      value={line.product_id}
-                      onChange={(e) => {
-                        const pid = e.target.value;
-                        const found = products.find((p) => p.id === pid);
-                        setEditLines((prev) =>
-                          prev.map((row, i) =>
-                            i === idx
-                              ? {
-                                  ...row,
-                                  product_id: pid,
-                                  product_name: found
-                                    ? found.name
-                                    : row.product_name,
-                                }
-                              : row
-                          )
-                        );
-                      }}
-                      className="col-span-12 sm:col-span-4 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                    >
-                      <option value="">-- Nhập tay / Giữ tên --</option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          [{p.sku}] {p.name}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      required
-                      value={line.product_name}
-                      onChange={(e) =>
-                        setEditLines((prev) =>
-                          prev.map((row, i) =>
-                            i === idx
-                              ? { ...row, product_name: e.target.value }
-                              : row
-                          )
-                        )
-                      }
-                      placeholder="Tên SP / Phụ kiện *"
-                      className="col-span-12 sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                    />
-                    <input
-                      required
-                      type="number"
-                      min={1}
-                      value={line.quantity}
-                      onChange={(e) =>
-                        setEditLines((prev) =>
-                          prev.map((row, i) =>
-                            i === idx
-                              ? { ...row, quantity: Number(e.target.value) || 1 }
-                              : row
-                          )
-                        )
-                      }
-                      placeholder="SL"
-                      className="col-span-4 sm:col-span-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-center font-bold"
-                    />
-                    <input
-                      type="number"
-                      min={0}
-                      value={line.unit_price}
-                      onChange={(e) =>
-                        setEditLines((prev) =>
-                          prev.map((row, i) =>
-                            i === idx
-                              ? { ...row, unit_price: e.target.value }
-                              : row
-                          )
-                        )
-                      }
-                      placeholder="Đơn giá (0đ)"
-                      className="col-span-6 sm:col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
-                    />
-                    <button
-                      type="button"
-                      disabled={editLines.length <= 1}
-                      onClick={() =>
-                        setEditLines((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="col-span-2 sm:col-span-1 p-1.5 text-red-500 hover:bg-red-50 rounded-lg disabled:opacity-30 flex justify-center"
-                      title="Xóa dòng này"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+              <OrderLineRowsEditor
+                lines={editLines}
+                products={products}
+                onChange={setEditLines}
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
