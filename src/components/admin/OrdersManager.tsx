@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   Ban,
   Check,
   Copy,
+  FileUp,
+  Layers,
+  Loader2,
   Pencil,
   Plus,
   QrCode,
@@ -77,9 +80,15 @@ export function OrdersManager({
   const [voidTarget, setVoidTarget] = useState<Order | null>(null);
   const [voidNote, setVoidNote] = useState("");
 
-  // Modal Quét mã UID xuất bán gắn theo đơn hàng
+  // Modal Quét mã UID xuất bán gắn theo đơn hàng (hỗ trợ quét lẻ + dán hàng loạt Batch)
   const [scanOrderTarget, setScanOrderTarget] = useState<Order | null>(null);
+  const [scanTab, setScanTab] = useState<"single" | "batch">("single");
+  const [scanMode, setScanMode] = useState<"pending_7d" | "activate_now">(
+    "pending_7d"
+  );
+  const [scanSoldDate, setScanSoldDate] = useState("");
   const [scanUid, setScanUid] = useState("");
+  const [scanBatchText, setScanBatchText] = useState("");
   const [scanItemIdx, setScanItemIdx] = useState(0);
   const [scanWarrantyMonths, setScanWarrantyMonths] = useState(12);
   const [scanSaving, setScanSaving] = useState(false);
@@ -88,9 +97,10 @@ export function OrdersManager({
   );
   const [scannedUidsInSession, setScannedUidsInSession] = useState<string[]>([]);
 
-  // Modal Tạo đơn hàng thủ công / Đơn PO (hỗ trợ món bán kèm không có UID/SKU, giá bỏ trống)
+  // Modal Tạo đơn hàng thủ công / Đơn PO (hỗ trợ load PDF PO tự động điền)
   const [createOpen, setCreateOpen] = useState(false);
   const [createCode, setCreateCode] = useState("");
+  const [createOrderDate, setCreateOrderDate] = useState("");
   const [createName, setCreateName] = useState("");
   const [createPhone, setCreatePhone] = useState("");
   const [createAddress, setCreateAddress] = useState("");
@@ -99,6 +109,19 @@ export function OrdersManager({
     { product_id: "", product_name: "", quantity: 1, unit_price: "" },
   ]);
   const [createBusy, setCreateBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfSummary, setPdfSummary] = useState<{
+    filename: string;
+    declared_total: number | null;
+    computed_total: number;
+    total_matches: boolean;
+    warnings: string[];
+  } | null>(null);
+  const [existingPoToOverwrite, setExistingPoToOverwrite] = useState<{
+    id: string;
+    order_code: string;
+  } | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
 
   // Modal Thêm món vào Đơn / PO có sẵn
   const [addItemsTarget, setAddItemsTarget] = useState<Order | null>(null);
@@ -195,6 +218,110 @@ export function OrdersManager({
     setTimeout(() => setCopiedId(""), 2000);
   }
 
+  async function handlePdfPoUpload(file: File | null | undefined) {
+    if (!file) return;
+    setPdfBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/admin/orders/parse-pdf", {
+        method: "POST",
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.parsed) {
+        throw new Error(data.error || "Không đọc được file PDF PO.");
+      }
+
+      const p = data.parsed as {
+        order_code: string;
+        po_date: string | null;
+        customer_name: string;
+        phone: string;
+        address_detail: string;
+        payment_note: string;
+        items: {
+          sku: string;
+          product_name: string;
+          quantity: number;
+          unit_price: number;
+          matched_product_id?: string;
+        }[];
+        install_fee: number;
+        vat_label: string | null;
+        vat_amount: number;
+        declared_total: number | null;
+        computed_total: number;
+        total_matches: boolean;
+        warnings: string[];
+      };
+
+      const draftLines: DraftOrderLine[] = p.items.map((it) => ({
+        product_id: it.matched_product_id || "",
+        product_name: it.product_name,
+        quantity: it.quantity || 1,
+        unit_price: it.unit_price > 0 ? String(it.unit_price) : "",
+      }));
+
+      if (p.install_fee > 0) {
+        draftLines.push({
+          product_id: "",
+          product_name: "Phí lắp đặt & cấu hình",
+          quantity: 1,
+          unit_price: String(p.install_fee),
+        });
+      }
+      if (p.vat_amount > 0) {
+        draftLines.push({
+          product_id: "",
+          product_name: p.vat_label || "Thuế GTGT (VAT)",
+          quantity: 1,
+          unit_price: String(p.vat_amount),
+        });
+      }
+
+      setCreateCode(p.order_code || "");
+      setCreateOrderDate(p.po_date || "");
+      setCreateName(p.customer_name || "");
+      setCreatePhone(p.phone || "");
+      setCreateAddress(p.address_detail || "");
+      setCreateNote(
+        [
+          p.payment_note ? `Hình thức: ${p.payment_note}` : "",
+          `Nhập tự động từ PDF ${file.name}`,
+        ]
+          .filter(Boolean)
+          .join(" • ")
+      );
+      setCreateLines(
+        draftLines.length > 0
+          ? draftLines
+          : [{ product_id: "", product_name: "", quantity: 1, unit_price: "" }]
+      );
+      setPdfSummary({
+        filename: file.name,
+        declared_total: p.declared_total,
+        computed_total: p.computed_total,
+        total_matches: p.total_matches,
+        warnings: p.warnings || [],
+      });
+      setExistingPoToOverwrite(
+        data.existing_order
+          ? {
+              id: data.existing_order.id,
+              order_code: data.existing_order.order_code,
+            }
+          : null
+      );
+      setCreateOpen(true);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Lỗi đọc file PDF PO.");
+    } finally {
+      setPdfBusy(false);
+      if (pdfInputRef.current) pdfInputRef.current.value = "";
+    }
+  }
+
   async function patchOrder(id: string, payload: Record<string, unknown>) {
     setSavingId(id);
     try {
@@ -278,15 +405,38 @@ export function OrdersManager({
               className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
             />
           </div>
+          <input
+            ref={pdfInputRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            className="hidden"
+            onChange={(e) => handlePdfPoUpload(e.target.files?.[0])}
+          />
+          <button
+            type="button"
+            disabled={pdfBusy}
+            onClick={() => pdfInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-xs shrink-0 disabled:opacity-60"
+          >
+            {pdfBusy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <FileUp className="w-4 h-4" />
+            )}
+            {pdfBusy ? "Đang đọc PDF..." : "Tải PDF PO"}
+          </button>
           <button
             type="button"
             onClick={() => {
               setCreateOpen(true);
               setCreateCode("");
+              setCreateOrderDate("");
               setCreateName("");
               setCreatePhone("");
               setCreateAddress("");
               setCreateNote("");
+              setPdfSummary(null);
+              setExistingPoToOverwrite(null);
               setCreateLines([
                 { product_id: "", product_name: "", quantity: 1, unit_price: "" },
               ]);
@@ -365,11 +515,33 @@ export function OrdersManager({
                   onClick={() => {
                     setCreateOpen(true);
                     setCreateCode(batch.po_code);
+                    setCreateOrderDate(
+                      batch.sold_at ? batch.sold_at.slice(0, 10) : ""
+                    );
                     setCreateName(batch.customer_name || "");
                     setCreatePhone(batch.phone || "");
                     setCreateAddress(batch.address || "");
                     setCreateNote(`Phụ kiện & hàng bán kèm theo lô ${batch.po_code}`);
+                    setPdfSummary(null);
+                    setExistingPoToOverwrite(null);
+                    // Tự động gom các thiết bị UID bảo hành thành dòng sản phẩm để Admin nhập giá luôn
+                    const groupedMap = new Map<string, number>();
+                    for (const d of batch.devices) {
+                      groupedMap.set(
+                        d.product_name,
+                        (groupedMap.get(d.product_name) || 0) + 1
+                      );
+                    }
+                    const prefilledUidLines: DraftOrderLine[] = Array.from(
+                      groupedMap.entries()
+                    ).map(([name, qty]) => ({
+                      product_id: "",
+                      product_name: name,
+                      quantity: qty,
+                      unit_price: "",
+                    }));
                     setCreateLines([
+                      ...prefilledUidLines,
                       {
                         product_id: "",
                         product_name: "",
@@ -637,7 +809,13 @@ export function OrdersManager({
                       type="button"
                       onClick={() => {
                         setScanOrderTarget(o);
+                        setScanTab("single");
+                        setScanMode("pending_7d");
+                        setScanSoldDate(
+                          o.created_at ? o.created_at.slice(0, 10) : ""
+                        );
                         setScanUid("");
+                        setScanBatchText("");
                         setScanItemIdx(0);
                         setScanWarrantyMonths(12);
                         setScanMsg(null);
@@ -748,9 +926,9 @@ export function OrdersManager({
         </div>
       )}
 
-      {/* Modal Quét mã UID xuất bán gắn đơn hàng (tự kích hoạt sau 7 ngày) */}
+      {/* Modal Quét / Dán hàng loạt mã UID xuất bán gắn đơn hàng / PO */}
       {scanOrderTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -758,32 +936,91 @@ export function OrdersManager({
               setScanMsg(null);
               try {
                 const chosenItem = (scanOrderTarget.items || [])[scanItemIdx];
-                const res = await fetch("/api/admin/warranties/scan-sale", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    uid: scanUid,
-                    order_id: scanOrderTarget.id,
-                    product_id: chosenItem?.product_id || null,
-                    product_name:
-                      chosenItem?.product_name ||
-                      `Sản phẩm đơn ${scanOrderTarget.order_code}`,
-                    warranty_months: scanWarrantyMonths,
-                    customer_name: scanOrderTarget.customer_name,
-                    phone: scanOrderTarget.phone,
-                    address: `${scanOrderTarget.address_detail}, ${scanOrderTarget.ward}, ${scanOrderTarget.district}, ${scanOrderTarget.province}`,
-                    mode: "pending_7d",
-                    note: `Xuất bán từ đơn hàng ${scanOrderTarget.order_code}`,
-                  }),
-                });
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.error || "Quét UID thất bại.");
-                setScannedUidsInSession((prev) => [
-                  `${data.warranty.uid} (${data.warranty.product_name})`,
-                  ...prev,
-                ]);
-                setScanUid("");
-                setScanMsg({ ok: true, text: data.message });
+                const cleanAddress = [
+                  scanOrderTarget.address_detail,
+                  scanOrderTarget.ward,
+                  scanOrderTarget.district,
+                  scanOrderTarget.province,
+                ]
+                  .filter((p) => p && p.trim())
+                  .join(", ");
+
+                if (scanTab === "batch") {
+                  const uids = scanBatchText
+                    .split(/[\r\n,;]+/)
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  if (uids.length === 0) {
+                    throw new Error("Vui lòng dán ít nhất 1 mã UID.");
+                  }
+                  const res = await fetch(
+                    "/api/admin/warranties/batch-scan-sale",
+                    {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        mode: scanMode,
+                        default_customer_name: scanOrderTarget.customer_name,
+                        default_phone: scanOrderTarget.phone,
+                        default_address: cleanAddress,
+                        default_note: scanOrderTarget.order_code,
+                        default_warranty_months: scanWarrantyMonths,
+                        default_sold_date: scanSoldDate || null,
+                        items: uids.map((u) => ({
+                          uid: u,
+                          product_name: chosenItem?.product_name || undefined,
+                          warranty_months: scanWarrantyMonths,
+                        })),
+                      }),
+                    }
+                  );
+                  const data = await res.json();
+                  if (!res.ok)
+                    throw new Error(data.error || "Lưu lô UID thất bại.");
+                  const added = (data.warranties || []).map(
+                    (w: { uid: string; product_name: string }) =>
+                      `${w.uid} (${w.product_name})`
+                  );
+                  setScannedUidsInSession((prev) => [...added, ...prev]);
+                  setScanBatchText("");
+                  setScanMsg({
+                    ok: true,
+                    text:
+                      data.message +
+                      (Array.isArray(data.errors) && data.errors.length > 0
+                        ? ` (${data.errors.slice(0, 2).join(" | ")})`
+                        : ""),
+                  });
+                } else {
+                  const res = await fetch("/api/admin/warranties/scan-sale", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      uid: scanUid,
+                      order_id: scanOrderTarget.id,
+                      product_id: chosenItem?.product_id || null,
+                      product_name:
+                        chosenItem?.product_name ||
+                        `Sản phẩm đơn ${scanOrderTarget.order_code}`,
+                      warranty_months: scanWarrantyMonths,
+                      customer_name: scanOrderTarget.customer_name,
+                      phone: scanOrderTarget.phone,
+                      address: cleanAddress,
+                      mode: scanMode,
+                      sold_date: scanSoldDate || null,
+                      note: scanOrderTarget.order_code,
+                    }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok)
+                    throw new Error(data.error || "Quét UID thất bại.");
+                  setScannedUidsInSession((prev) => [
+                    `${data.warranty.uid} (${data.warranty.product_name})`,
+                    ...prev,
+                  ]);
+                  setScanUid("");
+                  setScanMsg({ ok: true, text: data.message });
+                }
               } catch (err) {
                 setScanMsg({
                   ok: false,
@@ -794,12 +1031,12 @@ export function OrdersManager({
                 setScanSaving(false);
               }
             }}
-            className="bg-white rounded-3xl w-full max-w-md p-5 space-y-4 shadow-2xl"
+            className="bg-white rounded-3xl w-full max-w-lg p-5 space-y-4 shadow-2xl my-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-extrabold text-slate-900 flex items-center gap-1.5">
                 <QrCode className="w-4 h-4 text-emerald-600" />
-                Quét UID xuất bán — {scanOrderTarget.order_code}
+                Gắn UID bảo hành — {scanOrderTarget.order_code}
               </h3>
               <button
                 type="button"
@@ -810,26 +1047,83 @@ export function OrdersManager({
               </button>
             </div>
 
-            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-0.5">
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
               <div>
-                Khách: <b>{scanOrderTarget.customer_name}</b> (
-                {scanOrderTarget.phone})
+                Khách: <b>{scanOrderTarget.customer_name}</b>
+                {scanOrderTarget.phone ? ` (${scanOrderTarget.phone})` : ""}
+              </div>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setScanTab("single")}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold border ${
+                    scanTab === "single"
+                      ? "bg-slate-900 text-white border-slate-900"
+                      : "bg-white text-slate-600 border-slate-200"
+                  }`}
+                >
+                  Quét 1 mã (Camera / Súng)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScanTab("batch")}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold border ${
+                    scanTab === "batch"
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : "bg-white text-slate-600 border-slate-200"
+                  }`}
+                >
+                  Dán hàng loạt nhiều UID
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="text-xs font-bold text-slate-600">
+                  Chế độ kích hoạt
+                </label>
+                <select
+                  value={scanMode}
+                  onChange={(e) =>
+                    setScanMode(
+                      e.target.value === "activate_now"
+                        ? "activate_now"
+                        : "pending_7d"
+                    )
+                  }
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white"
+                >
+                  <option value="pending_7d">
+                    Chờ khách kích hoạt (tự động sau 7 ngày)
+                  </option>
+                  <option value="activate_now">
+                    Kích hoạt bảo hành ngay
+                  </option>
+                </select>
               </div>
               <div>
-                Hệ thống sẽ xác thực mã hóa Mask12 và tạo bảo hành trạng thái{" "}
-                <b>Chờ khách kích hoạt (tự kích hoạt sau 7 ngày)</b>.
+                <label className="text-xs font-bold text-slate-600">
+                  Ngày bán / Ngày PO (tính hạn BH)
+                </label>
+                <input
+                  type="date"
+                  value={scanSoldDate}
+                  onChange={(e) => setScanSoldDate(e.target.value)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                />
               </div>
             </div>
 
             {(scanOrderTarget.items || []).length > 0 && (
               <div>
                 <label className="text-xs font-bold text-slate-600">
-                  Sản phẩm trong đơn
+                  Sản phẩm trong đơn (mã UID tự khớp SKU tem vẫn ưu tiên tên chuẩn)
                 </label>
                 <select
                   value={scanItemIdx}
                   onChange={(e) => setScanItemIdx(Number(e.target.value))}
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
                 >
                   {(scanOrderTarget.items || []).map((item, idx) => (
                     <option key={item.id} value={idx}>
@@ -842,48 +1136,86 @@ export function OrdersManager({
               </div>
             )}
 
-            <div className="grid grid-cols-3 gap-2">
-              <div className="col-span-2">
-                <label className="text-xs font-bold text-slate-600">
-                  Mã UID (12 chữ cái) *
-                </label>
-                <input
+            {scanTab === "single" ? (
+              <div className="grid grid-cols-3 gap-2">
+                <div className="col-span-2">
+                  <label className="text-xs font-bold text-slate-600">
+                    Mã UID (12 chữ cái) *
+                  </label>
+                  <input
+                    required
+                    value={scanUid}
+                    onChange={(e) => setScanUid(e.target.value)}
+                    placeholder="KMQW-XTRZ-BNHP"
+                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600">
+                    BH (tháng)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={scanWarrantyMonths}
+                    onChange={(e) =>
+                      setScanWarrantyMonths(Number(e.target.value) || 12)
+                    }
+                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-600">
+                    Dán danh sách mã UID (mỗi dòng 1 mã) *
+                  </label>
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="text-slate-500 font-semibold">BH:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={scanWarrantyMonths}
+                      onChange={(e) =>
+                        setScanWarrantyMonths(Number(e.target.value) || 12)
+                      }
+                      className="w-16 px-2 py-1 rounded-lg border border-slate-200 text-xs font-bold text-center"
+                    />
+                    <span className="text-slate-500">tháng</span>
+                  </div>
+                </div>
+                <textarea
                   required
-                  value={scanUid}
-                  onChange={(e) => setScanUid(e.target.value)}
-                  placeholder="KMQW-XTRZ-BNHP"
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono uppercase"
+                  rows={5}
+                  value={scanBatchText}
+                  onChange={(e) => setScanBatchText(e.target.value)}
+                  placeholder={"FODI-UMGX-BJWU\nXWAZ-UXCB-KSTP\n..."}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono uppercase"
                 />
               </div>
-              <div>
-                <label className="text-xs font-bold text-slate-600">
-                  BH (tháng)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={scanWarrantyMonths}
-                  onChange={(e) =>
-                    setScanWarrantyMonths(Number(e.target.value) || 12)
-                  }
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-            </div>
+            )}
 
             <div className="flex gap-2">
-              <QrUidScanner
-                compact
-                buttonLabel="Quét camera"
-                onScan={(code) => setScanUid(code)}
-              />
+              {scanTab === "single" && (
+                <QrUidScanner
+                  compact
+                  buttonLabel="Quét camera"
+                  onScan={(code) => setScanUid(code)}
+                />
+              )}
               <button
                 type="submit"
                 disabled={scanSaving}
                 className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm disabled:opacity-50"
               >
-                {scanSaving ? "Đang xác thực..." : "Xác nhận xuất bán UID"}
+                {scanSaving
+                  ? "Đang xác thực & lưu..."
+                  : scanTab === "batch"
+                  ? "Lưu hàng loạt UID vào PO"
+                  : "Xác nhận gắn UID vào PO"}
               </button>
             </div>
 
@@ -902,9 +1234,9 @@ export function OrdersManager({
             {scannedUidsInSession.length > 0 && (
               <div className="space-y-1">
                 <div className="text-[11px] font-bold text-slate-500">
-                  Đã quét cho đơn này ({scannedUidsInSession.length}):
+                  Đã gắn cho đơn này ({scannedUidsInSession.length}):
                 </div>
-                <ul className="space-y-1 text-xs font-mono text-emerald-800 bg-emerald-50/70 rounded-xl p-2.5">
+                <ul className="space-y-1 text-xs font-mono text-emerald-800 bg-emerald-50/70 rounded-xl p-2.5 max-h-36 overflow-y-auto">
                   {scannedUidsInSession.map((item, i) => (
                     <li key={i}>✓ {item}</li>
                   ))}
@@ -915,7 +1247,7 @@ export function OrdersManager({
         </div>
       )}
 
-      {/* Modal Tạo đơn hàng thủ công / Đơn PO */}
+      {/* Modal Tạo đơn hàng thủ công / Đơn PO (hỗ trợ nhập tự động từ PDF PO) */}
       {createOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto">
           <form
@@ -923,27 +1255,49 @@ export function OrdersManager({
               e.preventDefault();
               setCreateBusy(true);
               try {
+                const payloadItems = createLines.map((l) => ({
+                  product_id: l.product_id || null,
+                  product_name: l.product_name,
+                  quantity: l.quantity,
+                  unit_price: l.unit_price ? Number(l.unit_price) : 0,
+                }));
+
+                // Nếu mã PO đã tồn tại (đọc từ PDF trùng mã) -> cập nhật đè vào PO cũ luôn
+                if (existingPoToOverwrite) {
+                  const ok = await patchOrder(existingPoToOverwrite.id, {
+                    action: "update_order",
+                    customer_name: createName,
+                    phone: createPhone,
+                    address_detail: createAddress,
+                    note: createNote,
+                    items: payloadItems,
+                  });
+                  if (ok) {
+                    setCreateOpen(false);
+                    setExistingPoToOverwrite(null);
+                    setPdfSummary(null);
+                  }
+                  return;
+                }
+
                 const res = await fetch("/api/admin/orders", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
                     order_code: createCode,
+                    order_date: createOrderDate || undefined,
                     customer_name: createName,
                     phone: createPhone,
                     address_detail: createAddress,
                     note: createNote,
-                    items: createLines.map((l) => ({
-                      product_id: l.product_id || null,
-                      product_name: l.product_name,
-                      quantity: l.quantity,
-                      unit_price: l.unit_price ? Number(l.unit_price) : 0,
-                    })),
+                    items: payloadItems,
                   }),
                 });
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || "Tạo đơn thất bại.");
                 setOrders((prev) => [data.order as Order, ...prev]);
                 setCreateOpen(false);
+                setPdfSummary(null);
                 alert(data.message);
               } catch (err) {
                 alert(
@@ -955,43 +1309,111 @@ export function OrdersManager({
             }}
             className="bg-white rounded-3xl w-full max-w-2xl p-5 space-y-4 shadow-2xl my-auto"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-extrabold text-slate-900">
-                  Tạo đơn hàng thủ công / Đơn PO (Sỉ / Dự án / Zalo)
+                  {existingPoToOverwrite
+                    ? `Cập nhật đơn PO từ PDF — ${existingPoToOverwrite.order_code}`
+                    : "Tạo đơn hàng thủ công / Đơn PO (Sỉ / Dự án / Zalo)"}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Hỗ trợ thêm sản phẩm & phụ kiện bán kèm không có UID/SKU. Đơn
-                  giá có thể bỏ trống (và luôn ẩn giá với khách khi tra cứu).
+                  Hỗ trợ tải file PDF Báo giá / PO của IOHOME để máy tự đọc sản
+                  phẩm & giá (miễn phí nội bộ). Giá luôn ẩn với khách khi tra cứu.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={pdfBusy}
+                  onClick={() => pdfInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold border border-emerald-200"
+                >
+                  {pdfBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileUp className="w-3.5 h-3.5" />
+                  )}
+                  Tải PDF PO
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(false)}
+                  className="p-1.5 rounded-lg hover:bg-slate-100"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {pdfSummary && (
+              <div
+                className={`p-3 rounded-2xl border text-xs space-y-1 ${
+                  pdfSummary.total_matches
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : "bg-amber-50 border-amber-200 text-amber-900"
+                }`}
+              >
+                <div className="font-bold flex flex-wrap items-center justify-between gap-2">
+                  <span>📄 Đã đọc tự động từ: {pdfSummary.filename}</span>
+                  {pdfSummary.declared_total !== null && (
+                    <span>
+                      {pdfSummary.total_matches ? "✅ Khớp tổng PDF: " : "⚠️ Tổng PDF: "}
+                      {formatVnd(pdfSummary.declared_total)}
+                    </span>
+                  )}
+                </div>
+                {existingPoToOverwrite && (
+                  <div className="text-indigo-800 font-semibold">
+                    ℹ️ Mã <b>{existingPoToOverwrite.order_code}</b> đã có sẵn trong
+                    Đơn hàng — bấm Lưu bên dưới sẽ cập nhật đầy đủ sản phẩm & giá
+                    từ PDF vào PO cũ (không tạo trùng).
+                  </div>
+                )}
+                {pdfSummary.warnings.map((w, i) => (
+                  <div key={i} className="text-amber-800">
+                    • {w}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="text-xs font-bold text-slate-600">
-                  Mã đơn / Mã PO (để trống = tự sinh DH...)
+                  Mã đơn / Mã PO
                 </label>
                 <input
                   value={createCode}
-                  onChange={(e) => setCreateCode(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setCreateCode(e.target.value.toUpperCase());
+                    if (
+                      existingPoToOverwrite &&
+                      e.target.value.toUpperCase() !==
+                        existingPoToOverwrite.order_code
+                    ) {
+                      setExistingPoToOverwrite(null);
+                    }
+                  }}
                   placeholder="VD: PO-20261225-002"
                   className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono uppercase"
                 />
               </div>
               <div>
                 <label className="text-xs font-bold text-slate-600">
-                  Số điện thoại khách hàng *
+                  Ngày lập PO (tùy chọn)
                 </label>
                 <input
-                  required
+                  type="date"
+                  value={createOrderDate}
+                  onChange={(e) => setCreateOrderDate(e.target.value)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">
+                  Số điện thoại (tùy chọn)
+                </label>
+                <input
                   type="tel"
                   value={createPhone}
                   onChange={(e) => setCreatePhone(e.target.value)}
@@ -1007,13 +1429,13 @@ export function OrdersManager({
                   required
                   value={createName}
                   onChange={(e) => setCreateName(e.target.value)}
-                  placeholder="VD: PHAM CONG SON"
+                  placeholder="VD: Anh Sơn"
                   className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="text-xs font-bold text-slate-600">
-                  Địa chỉ (tùy chọn)
+                  Địa chỉ công trình (tùy chọn)
                 </label>
                 <input
                   value={createAddress}
@@ -1153,21 +1575,41 @@ export function OrdersManager({
               className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
             />
 
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-bold"
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                disabled={createBusy}
-                className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold disabled:opacity-50"
-              >
-                {createBusy ? "Đang lưu..." : "Tạo đơn / Đơn PO"}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+              <div className="text-sm font-extrabold text-slate-700">
+                Tổng đơn:{" "}
+                <span className="text-red-600">
+                  {formatVnd(
+                    createLines.reduce(
+                      (s, l) =>
+                        s +
+                        (Number(l.unit_price) || 0) *
+                          (Number(l.quantity) || 1),
+                      0
+                    )
+                  )}
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-bold"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={createBusy}
+                  className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold disabled:opacity-50"
+                >
+                  {createBusy
+                    ? "Đang lưu..."
+                    : existingPoToOverwrite
+                    ? `Cập nhật PO ${existingPoToOverwrite.order_code}`
+                    : "Tạo đơn / Đơn PO"}
+                </button>
+              </div>
             </div>
           </form>
         </div>
@@ -1429,28 +1871,63 @@ export function OrdersManager({
             </div>
 
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-bold text-slate-700">
                   Danh sách sản phẩm / phụ kiện ({editLines.length} dòng)
                 </label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setEditLines((prev) => [
-                      ...prev,
-                      {
-                        product_id: "",
-                        product_name: "",
-                        quantity: 1,
-                        unit_price: "",
-                      },
-                    ])
-                  }
-                  className="text-xs font-bold text-brand-600 hover:underline inline-flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Thêm dòng
-                </button>
+                <div className="flex items-center gap-3">
+                  {(() => {
+                    const batch = warrantyBatchByCode.get(
+                      editTarget.order_code.toUpperCase()
+                    );
+                    if (!batch || batch.devices.length === 0) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const grp = new Map<string, number>();
+                          for (const d of batch.devices) {
+                            grp.set(
+                              d.product_name,
+                              (grp.get(d.product_name) || 0) + 1
+                            );
+                          }
+                          const newRows: DraftOrderLine[] = Array.from(
+                            grp.entries()
+                          ).map(([name, qty]) => ({
+                            product_id: "",
+                            product_name: name,
+                            quantity: qty,
+                            unit_price: "",
+                          }));
+                          setEditLines((prev) => [...newRows, ...prev]);
+                        }}
+                        className="text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-lg inline-flex items-center gap-1"
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        + Kéo {batch.devices.length} thiết bị UID vào tính giá
+                      </button>
+                    );
+                  })()}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditLines((prev) => [
+                        ...prev,
+                        {
+                          product_id: "",
+                          product_name: "",
+                          quantity: 1,
+                          unit_price: "",
+                        },
+                      ])
+                    }
+                    className="text-xs font-bold text-brand-600 hover:underline inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Thêm dòng
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1">

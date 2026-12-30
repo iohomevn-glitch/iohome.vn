@@ -17,6 +17,7 @@ import {
   Sparkles,
   Upload,
   X,
+  Zap,
 } from "lucide-react";
 import type {
   DeviceWarranty,
@@ -132,6 +133,17 @@ export function WarrantiesManager({
   const [swapTarget, setSwapTarget] = useState<DeviceWarranty | null>(null);
   const [newSwapUid, setNewSwapUid] = useState("");
   const [swapNote, setSwapNote] = useState("");
+
+  // Chế độ Kho đơn sàn (Shopee / TikTok / Lazada): bắn tem UID -> tự giải mã & tự lưu chờ 7 ngày
+  const [fastModeOpen, setFastModeOpen] = useState(false);
+  const [fastChannel, setFastChannel] = useState<"Shopee" | "TikTok" | "Lazada" | "Sàn">("Shopee");
+  const [fastOrderCode, setFastOrderCode] = useState("");
+  const [fastUidInput, setFastUidInput] = useState("");
+  const [fastBusy, setFastBusy] = useState(false);
+  const [fastLogs, setFastLogs] = useState<
+    { ok: boolean; uid: string; detail: string; time: string }[]
+  >([]);
+  const fastUidRef = useRef<HTMLInputElement>(null);
 
   // Công cụ kiểm tra Mask12 / Unmask12 (Chỉ Admin)
   const [cipherOpen, setCipherOpen] = useState(false);
@@ -393,6 +405,73 @@ export function WarrantiesManager({
       setBatchBusy(false);
     } finally {
       if (batchFileRef.current) batchFileRef.current.value = "";
+    }
+  }
+
+  async function handleFastMarketplaceScan(rawCode?: string) {
+    const targetUid = (rawCode ?? fastUidInput).trim();
+    if (!targetUid || fastBusy) return;
+    setFastBusy(true);
+    try {
+      const cleanOrder = fastOrderCode.trim();
+      const noteValue = cleanOrder
+        ? `${fastChannel}: ${cleanOrder}`
+        : `Đơn sàn ${fastChannel} (Kho quét nhanh)`;
+
+      const res = await fetch("/api/admin/warranties/scan-sale", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          uid: targetUid,
+          mode: "pending_7d",
+          note: noteValue,
+        }),
+      });
+      const data = await res.json();
+      const nowTime = new Date().toLocaleTimeString("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+      if (!res.ok) {
+        setFastLogs((prev) => [
+          {
+            ok: false,
+            uid: targetUid.toUpperCase(),
+            detail: data.error || "Lưu thất bại",
+            time: nowTime,
+          },
+          ...prev.slice(0, 29),
+        ]);
+      } else {
+        const w = data.warranty as DeviceWarranty;
+        setList((prev) => [w, ...prev]);
+        setFastLogs((prev) => [
+          {
+            ok: true,
+            uid: w.uid,
+            detail: `${w.product_name} (${w.warranty_months}T • Chờ 7 ngày)${
+              cleanOrder ? ` • ${fastChannel} ${cleanOrder}` : ""
+            }`,
+            time: nowTime,
+          },
+          ...prev.slice(0, 29),
+        ]);
+      }
+    } catch (err) {
+      setFastLogs((prev) => [
+        {
+          ok: false,
+          uid: targetUid.toUpperCase(),
+          detail: err instanceof Error ? err.message : "Lỗi kết nối",
+          time: new Date().toLocaleTimeString("vi-VN"),
+        },
+        ...prev.slice(0, 29),
+      ]);
+    } finally {
+      setFastUidInput("");
+      setFastBusy(false);
+      setTimeout(() => fastUidRef.current?.focus(), 40);
     }
   }
 
@@ -742,6 +821,24 @@ export function WarrantiesManager({
                 <button
                   type="button"
                   onClick={() => {
+                    setFastModeOpen((v) => {
+                      const next = !v;
+                      if (next) setTimeout(() => fastUidRef.current?.focus(), 80);
+                      return next;
+                    });
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold shadow-xs border transition ${
+                    fastModeOpen
+                      ? "bg-amber-500 text-slate-950 border-amber-500"
+                      : "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200"
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  Kho đơn sàn (bắn tem tự lưu)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setBatchOpen(true);
                     setBatchResult(null);
                   }}
@@ -760,6 +857,117 @@ export function WarrantiesManager({
                 />
               </div>
             </div>
+
+            {fastModeOpen && (
+              <div className="rounded-2xl bg-slate-900 text-white p-4 space-y-3 border border-amber-400/40">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
+                      <Zap className="w-4 h-4" />
+                      CHẾ ĐỘ KHO QUÉT NHANH ĐƠN SÀN (SHOPEE / TIKTOK / LAZADA)
+                    </div>
+                    <p className="text-[11px] text-slate-300 mt-0.5">
+                      Không cần tên khách, SĐT hay giá. Bắn súng mã vạch vào tem
+                      UID (nhấn Enter) là máy tự giải mã SKU, lưu{" "}
+                      <b>Chờ khách kích hoạt 7 ngày</b> & sẵn sàng bắn hộp tiếp
+                      theo!
+                    </p>
+                  </div>
+                  <div className="flex gap-1">
+                    {(["Shopee", "TikTok", "Lazada", "Sàn"] as const).map(
+                      (ch) => (
+                        <button
+                          key={ch}
+                          type="button"
+                          onClick={() => setFastChannel(ch)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                            fastChannel === ch
+                              ? "bg-amber-400 text-slate-950"
+                              : "bg-white/10 text-slate-300 hover:bg-white/20"
+                          }`}
+                        >
+                          {ch}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <div className="sm:col-span-5">
+                    <label className="text-[11px] font-bold text-slate-300">
+                      1. Mã đơn sàn / Mã vận đơn (tùy chọn — giữ nguyên khi bắn nhiều hộp)
+                    </label>
+                    <input
+                      value={fastOrderCode}
+                      onChange={(e) => setFastOrderCode(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          fastUidRef.current?.focus();
+                        }
+                      }}
+                      placeholder="Bắn mã đơn Shopee / TikTok..."
+                      className="w-full mt-1 px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-sm font-mono text-white placeholder:text-slate-400 outline-none focus:border-amber-400"
+                    />
+                  </div>
+                  <div className="sm:col-span-7">
+                    <label className="text-[11px] font-bold text-amber-300">
+                      2. Bắn mã vạch / QR tem UID vào đây (Enter = tự lưu ngay)
+                    </label>
+                    <div className="flex gap-2 mt-1">
+                      <input
+                        ref={fastUidRef}
+                        value={fastUidInput}
+                        disabled={fastBusy}
+                        onChange={(e) => setFastUidInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleFastMarketplaceScan();
+                          }
+                        }}
+                        placeholder="Bắn tem UID (VD: FODI-UMGX-BJWU)..."
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white text-slate-950 font-mono font-bold uppercase text-sm outline-none ring-2 ring-amber-400"
+                      />
+                      <button
+                        type="button"
+                        disabled={fastBusy || !fastUidInput.trim()}
+                        onClick={() => handleFastMarketplaceScan()}
+                        className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs shrink-0 disabled:opacity-50"
+                      >
+                        {fastBusy ? "Đang lưu..." : "Lưu ngay"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {fastLogs.length > 0 && (
+                  <div className="bg-black/30 rounded-xl p-2.5 max-h-36 overflow-y-auto space-y-1 text-xs">
+                    <div className="text-[11px] font-bold text-slate-400">
+                      Lịch sử bắn phiên này (
+                      {fastLogs.filter((l) => l.ok).length} thành công):
+                    </div>
+                    {fastLogs.map((lg, idx) => (
+                      <div
+                        key={idx}
+                        className={`flex items-center justify-between gap-2 ${
+                          lg.ok ? "text-emerald-300" : "text-red-300"
+                        }`}
+                      >
+                        <span className="truncate">
+                          {lg.ok ? "✓" : "✕"}{" "}
+                          <b className="font-mono">{lg.uid}</b> — {lg.detail}
+                        </span>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          {lg.time}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Chọn chế độ */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

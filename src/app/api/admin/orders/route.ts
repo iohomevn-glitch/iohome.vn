@@ -46,9 +46,9 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    if (!phone || phone.length < 9) {
+    if (phone && phone.length < 9) {
       return NextResponse.json(
-        { error: "Vui lòng nhập Số điện thoại hợp lệ." },
+        { error: "Số điện thoại không hợp lệ (cần từ 9 số trở lên, hoặc bỏ trống nếu PO chưa có SĐT)." },
         { status: 400 }
       );
     }
@@ -99,24 +99,35 @@ export async function POST(request: Request) {
     const discountAmount = Math.max(0, Number(body.discount_amount) || 0);
     const totalAmount = Math.max(0, subtotal - discountAmount + shippingFee);
 
+    const rawOrderDate = String(body.order_date || "").trim();
+    const parsedOrderDate =
+      /^\d{4}-\d{2}-\d{2}$/.test(rawOrderDate)
+        ? new Date(`${rawOrderDate}T09:00:00+07:00`)
+        : null;
+
+    const insertPayload: Record<string, unknown> = {
+      order_code: orderCode,
+      customer_name: customerName,
+      phone,
+      province,
+      district,
+      ward,
+      address_detail: addressDetail,
+      note,
+      payment_method: paymentMethod,
+      subtotal,
+      discount_amount: discountAmount,
+      shipping_fee: shippingFee,
+      total_amount: totalAmount,
+      status,
+    };
+    if (parsedOrderDate && !Number.isNaN(parsedOrderDate.getTime())) {
+      insertPayload.created_at = parsedOrderDate.toISOString();
+    }
+
     const { data: createdOrder, error: orderErr } = await supabase
       .from("orders")
-      .insert({
-        order_code: orderCode,
-        customer_name: customerName,
-        phone,
-        province,
-        district,
-        ward,
-        address_detail: addressDetail,
-        note,
-        payment_method: paymentMethod,
-        subtotal,
-        discount_amount: discountAmount,
-        shipping_fee: shippingFee,
-        total_amount: totalAmount,
-        status,
-      })
+      .insert(insertPayload)
       .select("*")
       .single();
 
