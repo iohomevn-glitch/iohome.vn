@@ -19,6 +19,8 @@ import {
 import { getCurrentUserProfile } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { formatDateTimeVN, formatVnd } from "@/lib/format";
+import { ORDER_STATUS_META } from "@/lib/order-audit";
+import type { OrderStatus } from "@/types/database";
 
 export const dynamic = "force-dynamic";
 
@@ -61,15 +63,32 @@ export default async function AdminDashboardPage() {
       .limit(15),
     supabase
       .from("receipts")
-      .select("total_amount, paid_at")
-      .eq("status", "paid")
-      .gte("paid_at", startOfMonth),
+      .select("order_id, total_amount, status, paid_at")
+      .neq("status", "void")
+      .limit(500),
   ]);
 
   const orders = ordersRes.data || [];
   const openTickets = ticketsRes.data || [];
   const lowStock = lowStockRes.data || [];
-  const paidReceipts = paidReceiptsRes.data || [];
+  const allReceipts = paidReceiptsRes.data || [];
+
+  const paidReceiptsThisMonth = allReceipts.filter(
+    (r) => r.status === "paid" && r.paid_at && r.paid_at >= startOfMonth
+  );
+
+  // Gom số tiền đã thu & chờ thu theo từng đơn hàng
+  const paidByOrder = new Map<string, number>();
+  const pendingByOrder = new Map<string, number>();
+  for (const r of allReceipts) {
+    if (!r.order_id) continue;
+    const amt = Number(r.total_amount || 0);
+    if (r.status === "paid") {
+      paidByOrder.set(r.order_id, (paidByOrder.get(r.order_id) || 0) + amt);
+    } else if (r.status === "unpaid" || r.status === "cash_reported") {
+      pendingByOrder.set(r.order_id, (pendingByOrder.get(r.order_id) || 0) + amt);
+    }
+  }
 
   const newOrdersCount = orders.filter((o) => o.status === "new").length;
   const validOrders = orders.filter(
@@ -84,10 +103,16 @@ export default async function AdminDashboardPage() {
     .filter((o) => o.created_at >= startOfMonth)
     .reduce((s, o) => s + Number(o.total_amount || 0), 0);
 
-  const monthReceiptRevenue = paidReceipts.reduce(
+  const monthReceiptRevenue = paidReceiptsThisMonth.reduce(
     (s, r) => s + Number(r.total_amount || 0),
     0
   );
+
+  const totalDebtAmount = validOrders.reduce((s, o) => {
+    const total = Number(o.total_amount || 0);
+    const paid = paidByOrder.get(o.id) || 0;
+    return s + Math.max(0, total - paid);
+  }, 0);
 
   return (
     <div className="space-y-6">
@@ -197,8 +222,14 @@ export default async function AdminDashboardPage() {
           <div className="text-xl sm:text-2xl font-black text-slate-900">
             {formatVnd(monthOrderRevenue)}
           </div>
-          <div className="text-[11px] text-slate-400">
-            Phiếu thu đã xác nhận: {formatVnd(monthReceiptRevenue)}
+          <div className="text-[11px] text-slate-500">
+            Thực thu: <b className="text-emerald-700">{formatVnd(monthReceiptRevenue)}</b>
+            {totalDebtAmount > 0 && (
+              <>
+                {" "}• Còn nợ:{" "}
+                <b className="text-amber-700">{formatVnd(totalDebtAmount)}</b>
+              </>
+            )}
           </div>
         </div>
 
@@ -233,32 +264,63 @@ export default async function AdminDashboardPage() {
             </Link>
           </div>
           <div className="divide-y divide-slate-100">
-            {orders.slice(0, 6).map((o) => (
-              <div
-                key={o.id}
-                className="py-2.5 flex items-center justify-between gap-2 text-sm"
-              >
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-900">
-                    <span className="font-mono text-brand-700">
-                      {o.order_code}
-                    </span>{" "}
-                    — {o.customer_name}
+            {orders.slice(0, 6).map((o) => {
+              const stMeta =
+                ORDER_STATUS_META[o.status as OrderStatus] ||
+                ORDER_STATUS_META.new;
+              const orderTotal = Number(o.total_amount || 0);
+              const paid = paidByOrder.get(o.id) || 0;
+              const pending = pendingByOrder.get(o.id) || 0;
+              const debt = Math.max(0, orderTotal - paid);
+
+              return (
+                <div
+                  key={o.id}
+                  className="py-2.5 flex items-center justify-between gap-2 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-brand-700">
+                        {o.order_code}
+                      </span>
+                      <span>— {o.customer_name}</span>
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {o.phone} • {formatDateTimeVN(o.created_at)}
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500">
-                    {o.phone} • {formatDateTimeVN(o.created_at)}
+                  <div className="text-right shrink-0 space-y-0.5">
+                    <div className="font-extrabold text-red-600">
+                      {formatVnd(orderTotal)}
+                    </div>
+                    <div className="flex items-center justify-end gap-1 flex-wrap">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${stMeta.cls}`}
+                      >
+                        {stMeta.label}
+                      </span>
+                    </div>
+                    {orderTotal > 0 && o.status !== "cancelled" && (
+                      <div className="text-[10px] font-semibold">
+                        {debt <= 0 ? (
+                          <span className="text-emerald-700">✓ Đã thu đủ</span>
+                        ) : paid > 0 ? (
+                          <span className="text-amber-700">
+                            Thu {formatVnd(paid)} • Nợ {formatVnd(debt)}
+                          </span>
+                        ) : pending > 0 ? (
+                          <span className="text-sky-700">
+                            Chờ thu {formatVnd(pending)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Chưa thu</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
-                <div className="text-right shrink-0">
-                  <div className="font-extrabold text-red-600">
-                    {formatVnd(o.total_amount)}
-                  </div>
-                  <div className="text-[11px] font-semibold text-slate-500 uppercase">
-                    {o.status}
-                  </div>
-                </div>
-              </div>
-            ))}
+              );
+            })}
             {orders.length === 0 && (
               <p className="text-sm text-slate-400 py-4 text-center">
                 Chưa có đơn hàng nào.

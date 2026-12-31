@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireStaff } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { formatVnd } from "@/lib/format";
+import { syncOrderStatusWithPayments } from "@/lib/order-audit";
 
 export async function PATCH(
   request: Request,
@@ -111,7 +113,37 @@ export async function PATCH(
         .select("*")
         .single();
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-      return NextResponse.json({ receipt: updated, message: "Đã xác nhận thu tiền thành công." });
+
+      let orderStatusAfter: string | null = null;
+      let orderChanged = false;
+      if (updated.order_id) {
+        const syncRes = await syncOrderStatusWithPayments({
+          supabase,
+          orderId: updated.order_id,
+          actor: {
+            userId: staff.userId,
+            email: staff.email,
+            fullName: staff.profile.full_name,
+          },
+          triggerAction: `Xác nhận thu tiền (${updated.receipt_code})`,
+          triggerNote: `${formatVnd(updated.total_amount)} (${
+            method === "cash" ? "Tiền mặt" : "VietQR"
+          })`,
+        });
+        if (syncRes) {
+          orderStatusAfter = syncRes.nextStatus;
+          orderChanged = syncRes.changed;
+        }
+      }
+
+      return NextResponse.json({
+        receipt: updated,
+        order_status: orderStatusAfter,
+        message:
+          orderChanged && orderStatusAfter === "completed"
+            ? "Đã xác nhận thu tiền thành công — đơn hàng đã tự động chuyển sang Hoàn thành!"
+            : "Đã xác nhận thu tiền thành công.",
+      });
     }
 
     if (action === "extend_24h") {
@@ -145,7 +177,35 @@ export async function PATCH(
         .select("*")
         .single();
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-      return NextResponse.json({ receipt: updated, message: "Đã hủy mềm (soft-void) phiếu thu." });
+
+      let orderStatusAfter: string | null = null;
+      let orderChanged = false;
+      if (updated.order_id) {
+        const syncRes = await syncOrderStatusWithPayments({
+          supabase,
+          orderId: updated.order_id,
+          actor: {
+            userId: staff.userId,
+            email: staff.email,
+            fullName: staff.profile.full_name,
+          },
+          triggerAction: `Hủy phiếu thu (${updated.receipt_code})`,
+          triggerNote: `${formatVnd(updated.total_amount)} — Lý do: ${voidNote}`,
+        });
+        if (syncRes) {
+          orderStatusAfter = syncRes.nextStatus;
+          orderChanged = syncRes.changed;
+        }
+      }
+
+      return NextResponse.json({
+        receipt: updated,
+        order_status: orderStatusAfter,
+        message:
+          orderChanged && orderStatusAfter === "delivered"
+            ? "Đã hủy mềm phiếu thu — đơn hàng đã tự động lùi về Đã giao (Chờ thu)."
+            : "Đã hủy mềm (soft-void) phiếu thu.",
+      });
     }
 
     return NextResponse.json({ error: "Hành động không hợp lệ." }, { status: 400 });

@@ -8,6 +8,7 @@ import {
 } from "@/lib/format";
 import { calculateShippingFee } from "@/lib/shipping";
 import { buildVietQrUrl } from "@/lib/vietqr";
+import { buildOrderAuditEntry } from "@/lib/order-audit";
 import { escapeHtml, sendTelegramNotification } from "@/lib/notifications/telegram";
 import { sendOptionalAdminEmail } from "@/lib/notifications/email";
 
@@ -203,6 +204,19 @@ export async function POST(request: Request) {
         voucher_code: appliedVoucherCode,
         shipping_carrier: settings?.shipping_carrier_default || "manual",
         status: "new",
+        status_history_json: [
+          buildOrderAuditEntry({
+            actor: {
+              userId: null,
+              email: null,
+              fullName: `Khách web (${customerName})`,
+            },
+            action: "Đặt đơn hàng mới trên web",
+            from: null,
+            to: "new",
+            note: `${verifiedItems.length} sản phẩm • Tổng ${formatVnd(totalAmount)}`,
+          }),
+        ],
       })
       .select("*")
       .single();

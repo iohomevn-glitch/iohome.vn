@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { generateBusinessCode, normalizePhone } from "@/lib/format";
+import { formatVnd, generateBusinessCode, normalizePhone } from "@/lib/format";
+import { buildOrderAuditEntry } from "@/lib/order-audit";
+import type { OrderStatus } from "@/types/database";
 
 interface ManualOrderItemInput {
   product_id?: string | null;
@@ -30,10 +32,13 @@ export async function POST(request: Request) {
     const ward = String(body.ward || "").trim() || "";
     const note = String(body.note || "").trim() || null;
     const paymentMethod = body.payment_method === "vietqr" ? "vietqr" : "cod";
-    const status = ["new", "confirmed", "shipping", "completed"].includes(
-      body.status
-    )
-      ? body.status
+    const status: OrderStatus = [
+      "new",
+      "confirmed",
+      "shipping",
+      "delivered",
+    ].includes(body.status)
+      ? (body.status as OrderStatus)
       : "confirmed";
 
     const rawItems: ManualOrderItemInput[] = Array.isArray(body.items)
@@ -120,6 +125,19 @@ export async function POST(request: Request) {
       shipping_fee: shippingFee,
       total_amount: totalAmount,
       status,
+      status_history_json: [
+        buildOrderAuditEntry({
+          actor: {
+            userId: admin.userId,
+            email: admin.email,
+            fullName: admin.profile.full_name,
+          },
+          action: "Tạo đơn hàng / PO",
+          from: null,
+          to: status,
+          note: `${validItems.length} dòng sản phẩm • Tổng ${formatVnd(totalAmount)}`,
+        }),
+      ],
     };
     if (parsedOrderDate && !Number.isNaN(parsedOrderDate.getTime())) {
       insertPayload.created_at = parsedOrderDate.toISOString();

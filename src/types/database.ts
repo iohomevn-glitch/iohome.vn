@@ -101,9 +101,21 @@ export type OrderStatus =
   | "new"
   | "confirmed"
   | "shipping"
+  | "delivered"
   | "completed"
   | "cancelled"
   | "void";
+
+export interface OrderAuditLogEntry {
+  at: string;
+  actor_id: string | null;
+  actor_name: string;
+  actor_email: string | null;
+  action: string;
+  from: OrderStatus | null;
+  to: OrderStatus;
+  note?: string | null;
+}
 
 export interface Order {
   id: string;
@@ -124,6 +136,7 @@ export interface Order {
   shipping_carrier: string | null;
   tracking_code: string | null;
   status: OrderStatus;
+  status_history_json?: OrderAuditLogEntry[];
   void_at: string | null;
   void_note: string | null;
   created_at: string;

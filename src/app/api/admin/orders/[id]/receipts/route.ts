@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { formatVnd, generateBusinessCode } from "@/lib/format";
+import { syncOrderStatusWithPayments } from "@/lib/order-audit";
 
 export async function POST(
   request: Request,
@@ -179,11 +180,33 @@ export async function POST(
       );
     }
 
+    // Đồng bộ trạng thái đơn & lưu vết lịch sử thao tác
+    const syncRes = await syncOrderStatusWithPayments({
+      supabase,
+      orderId: order.id,
+      actor: {
+        userId: admin.userId,
+        email: admin.email,
+        fullName: admin.profile.full_name,
+      },
+      triggerAction: markPaidNow
+        ? `Tạo & xác nhận thu tiền (${created.receipt_code})`
+        : `Tạo phiếu thu chờ thanh toán (${created.receipt_code})`,
+      triggerNote: `${formatVnd(amount)} (${
+        paymentMethod === "cash" ? "Tiền mặt" : "Chuyển khoản"
+      }${accountType === "company" ? " — TK Công ty" : ""})`,
+    });
+
     return NextResponse.json({
       ok: true,
       receipt: created,
+      order_status: syncRes?.nextStatus || order.status,
       message: markPaidNow
-        ? `Đã ghi nhận thu ${formatVnd(amount)} (${created.receipt_code}) cho đơn ${order.order_code}!`
+        ? `Đã ghi nhận thu ${formatVnd(amount)} (${created.receipt_code}) cho đơn ${order.order_code}!${
+            syncRes?.changed && syncRes.nextStatus === "completed"
+              ? " Đơn đã tự động chuyển sang Hoàn thành."
+              : ""
+          }`
         : `Đã tạo phiếu thu ${created.receipt_code} (${formatVnd(amount)}) kèm link VietQR 24h!`,
     });
   } catch (err) {

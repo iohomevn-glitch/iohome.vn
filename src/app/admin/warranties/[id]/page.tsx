@@ -57,6 +57,7 @@ const ORDER_STATUS_LABEL: Record<string, { label: string; cls: string }> = {
   new: { label: "Mới đặt", cls: "bg-blue-100 text-blue-800" },
   confirmed: { label: "Đã xác nhận", cls: "bg-indigo-100 text-indigo-800" },
   shipping: { label: "Đang giao", cls: "bg-amber-100 text-amber-800" },
+  delivered: { label: "Đã giao (Chờ thu)", cls: "bg-orange-100 text-orange-800" },
   completed: { label: "Hoàn thành", cls: "bg-emerald-100 text-emerald-800" },
   cancelled: { label: "Đã hủy", cls: "bg-slate-200 text-slate-700" },
   void: { label: "Soft-Void", cls: "bg-red-100 text-red-700" },

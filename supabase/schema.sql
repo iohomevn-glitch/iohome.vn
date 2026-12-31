@@ -192,7 +192,8 @@ CREATE TABLE IF NOT EXISTS public.orders (
   voucher_code TEXT,
   shipping_carrier TEXT,
   tracking_code TEXT,
-  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'confirmed', 'shipping', 'completed', 'cancelled', 'void')),
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'confirmed', 'shipping', 'delivered', 'completed', 'cancelled', 'void')),
+  status_history_json JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(status_history_json) = 'array'),
   void_at TIMESTAMPTZ,
   void_note TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()

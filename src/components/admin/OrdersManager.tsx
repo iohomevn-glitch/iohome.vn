@@ -44,6 +44,7 @@ const ORDER_STATUSES: { value: OrderStatus; label: string; cls: string }[] = [
   { value: "new", label: "Mới đặt", cls: "bg-blue-100 text-blue-800" },
   { value: "confirmed", label: "Đã xác nhận", cls: "bg-indigo-100 text-indigo-800" },
   { value: "shipping", label: "Đang giao", cls: "bg-amber-100 text-amber-800" },
+  { value: "delivered", label: "Đã giao (Chờ thu)", cls: "bg-orange-100 text-orange-800" },
   { value: "completed", label: "Hoàn thành", cls: "bg-emerald-100 text-emerald-800" },
   { value: "cancelled", label: "Đã hủy", cls: "bg-slate-200 text-slate-700" },
   { value: "void", label: "Soft-Void", cls: "bg-red-100 text-red-700" },
@@ -610,9 +611,20 @@ export function OrdersManager({
             : item
         )
       );
+      if (rec.order_id && data.order_status) {
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === rec.order_id
+              ? { ...o, status: data.order_status as OrderStatus }
+              : o
+          )
+        );
+      }
       setRecMsg({
         ok: true,
-        text: `Đã xác nhận thu ${formatVnd(rec.total_amount)} (${rec.receipt_code})!`,
+        text:
+          data.message ||
+          `Đã xác nhận thu ${formatVnd(rec.total_amount)} (${rec.receipt_code})!`,
       });
     } catch (err) {
       setRecMsg({
@@ -640,11 +652,20 @@ export function OrdersManager({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Hủy phiếu thu thất bại.");
       setOrderReceipts((prev) => prev.filter((item) => item.id !== rec.id));
+      if (rec.order_id && data.order_status) {
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === rec.order_id
+              ? { ...o, status: data.order_status as OrderStatus }
+              : o
+          )
+        );
+      }
       setVoidingRecId(null);
       setVoidingRecReason("");
       setRecMsg({
         ok: true,
-        text: `Đã hủy mềm phiếu thu ${rec.receipt_code}.`,
+        text: data.message || `Đã hủy mềm phiếu thu ${rec.receipt_code}.`,
       });
     } catch (err) {
       setRecMsg({
@@ -1202,7 +1223,11 @@ export function OrdersManager({
                       }
                       className="col-span-2 sm:col-span-1 sm:ml-auto px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-bold inline-flex items-center justify-center gap-1"
                     >
-                      Vận đơn & Khác
+                      Vận đơn & Lịch sử
+                      {Array.isArray(o.status_history_json) &&
+                      o.status_history_json.length > 0
+                        ? ` (${o.status_history_json.length})`
+                        : ""}
                       {isExpanded ? (
                         <ChevronUp className="w-3.5 h-3.5" />
                       ) : (
@@ -1212,94 +1237,154 @@ export function OrdersManager({
                   </div>
 
                   {isExpanded && (
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
-                      <div className="flex gap-1.5 flex-1">
-                        <input
-                          value={draft.carrier}
-                          onChange={(e) =>
-                            setCarrierDrafts((p) => ({
-                              ...p,
-                              [o.id]: { ...draft, carrier: e.target.value },
-                            }))
-                          }
-                          placeholder="ĐVVC"
-                          className="w-24 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                        />
-                        <input
-                          value={draft.tracking}
-                          onChange={(e) =>
-                            setCarrierDrafts((p) => ({
-                              ...p,
-                              [o.id]: { ...draft, tracking: e.target.value },
-                            }))
-                          }
-                          placeholder="Mã vận đơn..."
-                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono"
-                        />
-                        <button
-                          type="button"
-                          disabled={savingId === o.id}
-                          onClick={() =>
-                            patchOrder(o.id, {
-                              shipping_carrier: draft.carrier,
-                              tracking_code: draft.tracking,
-                            })
-                          }
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
-                          title="Lưu mã vận đơn"
-                        >
-                          <Save className="w-3.5 h-3.5" />
-                          Lưu
-                        </button>
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+                        <div className="flex gap-1.5 flex-1">
+                          <input
+                            value={draft.carrier}
+                            onChange={(e) =>
+                              setCarrierDrafts((p) => ({
+                                ...p,
+                                [o.id]: { ...draft, carrier: e.target.value },
+                              }))
+                            }
+                            placeholder="ĐVVC"
+                            className="w-24 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                          />
+                          <input
+                            value={draft.tracking}
+                            onChange={(e) =>
+                              setCarrierDrafts((p) => ({
+                                ...p,
+                                [o.id]: { ...draft, tracking: e.target.value },
+                              }))
+                            }
+                            placeholder="Mã vận đơn..."
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono"
+                          />
+                          <button
+                            type="button"
+                            disabled={savingId === o.id}
+                            onClick={() =>
+                              patchOrder(o.id, {
+                                shipping_carrier: draft.carrier,
+                                tracking_code: draft.tracking,
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                            title="Lưu mã vận đơn"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            Lưu
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAddItemsTarget(o);
+                              setExtraLines([
+                                {
+                                  product_id: "",
+                                  product_name: "",
+                                  quantity: 1,
+                                  unit_price: "",
+                                },
+                              ]);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Thêm món
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingId === o.id}
+                            onClick={() =>
+                              patchOrder(o.id, {
+                                action: "push_carrier",
+                                carrier: draft.carrier
+                                  .toLowerCase()
+                                  .includes("ghtk")
+                                  ? "ghtk"
+                                  : "ghn",
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            <Truck className="w-3.5 h-3.5" />
+                            Đẩy GHN/GHTK
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVoidTarget(o);
+                              setVoidNote("");
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            Hủy (Void)
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAddItemsTarget(o);
-                            setExtraLines([
-                              {
-                                product_id: "",
-                                product_name: "",
-                                quantity: 1,
-                                unit_price: "",
-                              },
-                            ]);
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold inline-flex items-center gap-1"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Thêm món
-                        </button>
-                        <button
-                          type="button"
-                          disabled={savingId === o.id}
-                          onClick={() =>
-                            patchOrder(o.id, {
-                              action: "push_carrier",
-                              carrier: draft.carrier
-                                .toLowerCase()
-                                .includes("ghtk")
-                                ? "ghtk"
-                                : "ghn",
-                            })
-                          }
-                          className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold inline-flex items-center gap-1"
-                        >
-                          <Truck className="w-3.5 h-3.5" />
-                          Đẩy GHN/GHTK
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVoidTarget(o);
-                            setVoidNote("");
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold inline-flex items-center gap-1"
-                        >
-                          <Ban className="w-3.5 h-3.5" />
-                          Hủy (Void)
-                        </button>
+
+                      {/* Lịch sử thao tác & chuyển trạng thái (Tài khoản, hành động, thời điểm) */}
+                      <div className="pt-2 border-t border-slate-200/80 space-y-1.5">
+                        <div className="text-[11px] font-extrabold text-slate-600 uppercase tracking-wide">
+                          Lịch sử thao tác &amp; trạng thái đơn hàng
+                        </div>
+                        {Array.isArray(o.status_history_json) &&
+                        o.status_history_json.length > 0 ? (
+                          <div className="space-y-1 max-h-48 overflow-y-auto pr-1">
+                            {[...o.status_history_json].reverse().map((h, hIdx) => {
+                              const fromMeta = h.from
+                                ? ORDER_STATUSES.find((s) => s.value === h.from)
+                                : null;
+                              const toMeta = ORDER_STATUSES.find(
+                                (s) => s.value === h.to
+                              );
+                              return (
+                                <div
+                                  key={`${h.at}-${hIdx}`}
+                                  className="text-[11px] bg-white rounded-lg border border-slate-200/80 px-2.5 py-1.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1"
+                                >
+                                  <div className="space-y-0.5 min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-bold text-slate-800">
+                                        {h.action}
+                                      </span>
+                                      {h.from && h.from !== h.to && (
+                                        <span className="text-[10px] text-slate-500">
+                                          ({fromMeta?.label || h.from} →{" "}
+                                          <b className="text-slate-800">
+                                            {toMeta?.label || h.to}
+                                          </b>
+                                          )
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-slate-500">
+                                      Tài khoản:{" "}
+                                      <b className="text-slate-700">
+                                        {h.actor_name}
+                                      </b>
+                                      {h.actor_email ? ` (${h.actor_email})` : ""}
+                                      {h.note ? ` • ${h.note}` : ""}
+                                    </div>
+                                  </div>
+                                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                                    {formatDateTimeVN(h.at)}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-slate-400">
+                            Tạo lúc {formatDateTimeVN(o.created_at)}. Mọi thay đổi từ nay sẽ tự động lưu tài khoản &amp; thời điểm tại đây.
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -2801,6 +2886,15 @@ export function OrdersManager({
                       throw new Error(data.error || "Tạo phiếu thu thất bại.");
                     const created = data.receipt as OrderReceiptLite;
                     setOrderReceipts((prev) => [created, ...prev]);
+                    if (data.order_status) {
+                      setOrders((prev) =>
+                        prev.map((o) =>
+                          o.id === receiptTarget.id
+                            ? { ...o, status: data.order_status as OrderStatus }
+                            : o
+                        )
+                      );
+                    }
 
                     const nextUnbilled = Math.max(0, unbilledAmt - amt);
                     setRecAmount(nextUnbilled > 0 ? String(nextUnbilled) : "");

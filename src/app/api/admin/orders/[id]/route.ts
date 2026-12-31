@@ -2,6 +2,14 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { dispatchCarrierShipment } from "@/lib/shipping";
+import { formatVnd } from "@/lib/format";
+import {
+  appendOrderHistory,
+  buildOrderAuditEntry,
+  getOrderPaidAmount,
+  ORDER_STATUS_META,
+} from "@/lib/order-audit";
+import type { OrderStatus } from "@/types/database";
 
 export async function PATCH(
   request: Request,
@@ -27,6 +35,12 @@ export async function PATCH(
     if (fetchErr || !order) {
       return NextResponse.json({ error: "Không tìm thấy đơn hàng." }, { status: 404 });
     }
+
+    const actor = {
+      userId: admin.userId,
+      email: admin.email,
+      fullName: admin.profile.full_name,
+    };
 
     // Thêm sản phẩm / phụ kiện bán kèm vào đơn hàng / PO có sẵn
     if (body.action === "add_items") {
@@ -88,9 +102,35 @@ export async function PATCH(
           Number(order.shipping_fee || 0)
       );
 
+      // Nếu đơn trước đó đã Hoàn thành nhưng thêm món làm tổng vượt quá số đã thu -> lùi về Đã giao (Chờ thu)
+      const currentStatus = order.status as OrderStatus;
+      let nextStatus: OrderStatus = currentStatus;
+      if (currentStatus === "completed" && newTotal > 0) {
+        const paidSum = await getOrderPaidAmount(supabase, order.id);
+        if (paidSum < newTotal) {
+          nextStatus = "delivered";
+        }
+      }
+
+      const nextHistory = appendOrderHistory(
+        order.status_history_json,
+        buildOrderAuditEntry({
+          actor,
+          action: "Thêm sản phẩm vào đơn",
+          from: currentStatus,
+          to: nextStatus,
+          note: `Thêm ${validNew.length} dòng • Tổng đơn mới: ${formatVnd(newTotal)}`,
+        })
+      );
+
       const { data: updated, error: updErr } = await supabase
         .from("orders")
-        .update({ subtotal: newSubtotal, total_amount: newTotal })
+        .update({
+          subtotal: newSubtotal,
+          total_amount: newTotal,
+          status: nextStatus,
+          status_history_json: nextHistory,
+        })
         .eq("id", order.id)
         .select("*")
         .single();
@@ -222,11 +262,31 @@ export async function PATCH(
           : Number(order.discount_amount || 0);
       const newTotal = Math.max(0, newSubtotal - nextDiscount + nextShipping);
 
+      const currentStatus = order.status as OrderStatus;
+      let nextStatus: OrderStatus = currentStatus;
+      if (currentStatus === "completed" && newTotal > 0) {
+        const paidSum = await getOrderPaidAmount(supabase, order.id);
+        if (paidSum < newTotal) {
+          nextStatus = "delivered";
+        }
+      }
+
       const orderPatch: Record<string, unknown> = {
         subtotal: newSubtotal,
         shipping_fee: nextShipping,
         discount_amount: nextDiscount,
         total_amount: newTotal,
+        status: nextStatus,
+        status_history_json: appendOrderHistory(
+          order.status_history_json,
+          buildOrderAuditEntry({
+            actor,
+            action: "Chỉnh sửa đơn & giá",
+            from: currentStatus,
+            to: nextStatus,
+            note: `${validItems.length} dòng • Tổng ${formatVnd(order.total_amount)} → ${formatVnd(newTotal)}`,
+          })
+        ),
       };
       if (typeof body.customer_name === "string" && body.customer_name.trim()) {
         orderPatch.customer_name = body.customer_name.trim();
@@ -273,6 +333,16 @@ export async function PATCH(
           status: "void",
           void_at: new Date().toISOString(),
           void_note: voidNote,
+          status_history_json: appendOrderHistory(
+            order.status_history_json,
+            buildOrderAuditEntry({
+              actor,
+              action: "Hủy mềm (Soft-Void)",
+              from: order.status as OrderStatus,
+              to: "void",
+              note: voidNote,
+            })
+          ),
         })
         .eq("id", id)
         .select("*")
@@ -314,12 +384,27 @@ export async function PATCH(
         return NextResponse.json({ error: res.message }, { status: 400 });
       }
 
+      const nextCarrierStatus: OrderStatus =
+        order.status === "new" || order.status === "confirmed"
+          ? "shipping"
+          : (order.status as OrderStatus);
+
       const { data: updated } = await supabase
         .from("orders")
         .update({
           shipping_carrier: res.carrier,
           tracking_code: res.trackingCode || order.tracking_code,
-          status: order.status === "new" ? "shipping" : order.status,
+          status: nextCarrierStatus,
+          status_history_json: appendOrderHistory(
+            order.status_history_json,
+            buildOrderAuditEntry({
+              actor,
+              action: `Đẩy vận đơn ${res.carrier}`,
+              from: order.status as OrderStatus,
+              to: nextCarrierStatus,
+              note: res.trackingCode ? `Mã vận đơn: ${res.trackingCode}` : null,
+            })
+          ),
         })
         .eq("id", id)
         .select("*")
@@ -330,9 +415,14 @@ export async function PATCH(
 
     // Cập nhật thông thường (trạng thái, đơn vị vận chuyển, mã vận đơn)
     const updates: Record<string, unknown> = {};
+    const currentStatus = order.status as OrderStatus;
+    let nextStatus: OrderStatus = currentStatus;
+
     if (
       typeof body.status === "string" &&
-      ["new", "confirmed", "shipping", "completed", "cancelled"].includes(body.status)
+      ["new", "confirmed", "shipping", "delivered", "completed", "cancelled"].includes(
+        body.status
+      )
     ) {
       if (order.status === "void") {
         return NextResponse.json(
@@ -340,13 +430,68 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      updates.status = body.status;
+
+      // Khóa chặt: chỉ cho phép chuyển sang 'Hoàn thành' khi đơn đã thu đủ 100% qua Phiếu thu
+      if (body.status === "completed") {
+        const orderTotal = Number(order.total_amount || 0);
+        if (orderTotal > 0) {
+          const paidSum = await getOrderPaidAmount(supabase, order.id);
+          if (paidSum < orderTotal) {
+            return NextResponse.json(
+              {
+                error: `Đơn ${order.order_code} mới thực thu ${formatVnd(
+                  paidSum
+                )} / ${formatVnd(orderTotal)} (còn nợ ${formatVnd(
+                  orderTotal - paidSum
+                )}). Chưa thể chuyển sang "Hoàn thành" — hãy chọn "Đã giao (Chờ thu)" hoặc bấm xác nhận Đã thu phiếu thu trước!`,
+              },
+              { status: 400 }
+            );
+          }
+        }
+      }
+
+      nextStatus = body.status as OrderStatus;
+      updates.status = nextStatus;
     }
     if (typeof body.shipping_carrier === "string") {
       updates.shipping_carrier = body.shipping_carrier.trim() || null;
     }
     if (typeof body.tracking_code === "string") {
       updates.tracking_code = body.tracking_code.trim() || null;
+    }
+
+    const statusChanged = nextStatus !== currentStatus;
+    const carrierChanged =
+      (updates.shipping_carrier !== undefined &&
+        updates.shipping_carrier !== order.shipping_carrier) ||
+      (updates.tracking_code !== undefined &&
+        updates.tracking_code !== order.tracking_code);
+
+    if (statusChanged || carrierChanged) {
+      const actionLabel = statusChanged
+        ? `Đổi trạng thái → ${ORDER_STATUS_META[nextStatus]?.label || nextStatus}`
+        : "Cập nhật vận đơn";
+      const noteParts: string[] = [];
+      if (typeof body.status_note === "string" && body.status_note.trim()) {
+        noteParts.push(body.status_note.trim());
+      }
+      if (carrierChanged && updates.tracking_code) {
+        noteParts.push(
+          `${updates.shipping_carrier || order.shipping_carrier || "Vận đơn"}: ${updates.tracking_code}`
+        );
+      }
+
+      updates.status_history_json = appendOrderHistory(
+        order.status_history_json,
+        buildOrderAuditEntry({
+          actor,
+          action: actionLabel,
+          from: currentStatus,
+          to: nextStatus,
+          note: noteParts.join(" • ") || null,
+        })
+      );
     }
 
     const { data: updated, error } = await supabase
