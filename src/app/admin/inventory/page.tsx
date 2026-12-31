@@ -8,6 +8,7 @@ import type {
   InventoryStockSku,
   InventoryUidItem,
   Product,
+  UidSkuCatalogItem,
 } from "@/types/database";
 import { InventoryManager } from "@/components/admin/InventoryManager";
 
@@ -20,7 +21,7 @@ export default async function AdminInventoryPage() {
 
   const supabase = createSupabaseAdminClient();
 
-  const [uidsRes, skusRes, batchesRes, movementsRes, productsRes] =
+  const [uidsRes, skusRes, batchesRes, movementsRes, productsRes, catalogRes] =
     await Promise.all([
       supabase
         .from("inventory_uids")
@@ -48,6 +49,11 @@ export default async function AdminInventoryPage() {
         .eq("is_active", true)
         .order("name", { ascending: true })
         .limit(500),
+      supabase
+        .from("uid_sku_catalog")
+        .select("*")
+        .order("updated_at", { ascending: false })
+        .limit(500),
     ]);
 
   return (
@@ -56,6 +62,7 @@ export default async function AdminInventoryPage() {
       initialAccessories={(skusRes.data || []) as InventoryStockSku[]}
       initialBatches={(batchesRes.data || []) as InventoryBatch[]}
       initialMovements={(movementsRes.data || []) as InventoryMovement[]}
+      initialCatalog={(catalogRes.data || []) as UidSkuCatalogItem[]}
       products={
         (productsRes.data || []) as Pick<Product, "id" | "sku" | "slug" | "name">[]
       }

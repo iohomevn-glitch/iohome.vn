@@ -21,6 +21,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type {
+  ComponentRole,
   InventoryBatch,
   InventoryMovement,
   InventoryMovementType,
@@ -28,11 +29,13 @@ import type {
   InventoryUidItem,
   InventoryUidStatus,
   Product,
+  UidSkuCatalogItem,
   WarrantyBrand,
 } from "@/types/database";
 import { formatDateTimeVN, formatDateVN, formatNumberVN, formatVnd } from "@/lib/format";
 import { VnNumberInput } from "@/components/shared/VnNumberInput";
 import { QrUidScanner } from "@/components/shared/QrUidScanner";
+import { CameraBomAssemblyTab } from "@/components/admin/CameraBomAssemblyTab";
 
 const UID_STATUS_META: Record<
   InventoryUidStatus,
@@ -68,12 +71,22 @@ const MOVEMENT_META: Record<
   },
   rma_scrap: { label: "Thanh lý / Hỏng", cls: "bg-red-100 text-red-700" },
   adjust: { label: "Kiểm kho điều chỉnh", cls: "bg-slate-200 text-slate-700" },
+  assembly_consume: {
+    label: "Xuất linh kiện lắp ráp",
+    cls: "bg-purple-100 text-purple-800",
+  },
+  assembly_output: {
+    label: "Thành phẩm lắp ráp BOM",
+    cls: "bg-cyan-100 text-cyan-900",
+  },
 };
 
 interface DraftAccessoryRow {
   sku_code: string;
   item_name: string;
   unit: string;
+  item_category: "component" | "accessory";
+  component_role: ComponentRole | "";
   product_id: string;
   quantity: number;
   unit_cost: string;
@@ -86,17 +99,19 @@ export function InventoryManager({
   initialAccessories,
   initialBatches,
   initialMovements,
+  initialCatalog = [],
   products,
 }: {
   initialUids: InventoryUidItem[];
   initialAccessories: InventoryStockSku[];
   initialBatches: InventoryBatch[];
   initialMovements: InventoryMovement[];
+  initialCatalog?: UidSkuCatalogItem[];
   products: Pick<Product, "id" | "sku" | "slug" | "name">[];
 }) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<
-    "overview" | "inbound" | "uids" | "ledger"
+    "overview" | "inbound" | "assembly" | "uids" | "ledger"
   >("overview");
 
   const [uids, setUids] = useState<InventoryUidItem[]>(initialUids);
@@ -104,6 +119,8 @@ export function InventoryManager({
     useState<InventoryStockSku[]>(initialAccessories);
   const [batches, setBatches] = useState<InventoryBatch[]>(initialBatches);
   const [movements] = useState<InventoryMovement[]>(initialMovements);
+  const [catalogItems, setCatalogItems] =
+    useState<UidSkuCatalogItem[]>(initialCatalog);
 
   const [notice, setNotice] = useState<{
     ok: boolean;
@@ -131,17 +148,19 @@ export function InventoryManager({
   const [hwNote, setHwNote] = useState("");
   const excelInputRef = useRef<HTMLInputElement>(null);
 
-  // Nhập phụ kiện
+  // Nhập phụ kiện / linh kiện
   const [accRows, setAccRows] = useState<DraftAccessoryRow[]>([
     {
       sku_code: "",
       item_name: "",
       unit: "cái",
+      item_category: "component",
+      component_role: "mainboard",
       product_id: "",
       quantity: 10,
       unit_cost: "",
       low_stock_threshold: 5,
-      sync_to_web: true,
+      sync_to_web: false,
     },
   ]);
 
@@ -391,11 +410,15 @@ export function InventoryManager({
             sku_code: r.sku_code.trim().toUpperCase(),
             item_name: r.item_name.trim(),
             unit: r.unit.trim() || "cái",
+            item_category: r.item_category,
+            component_role:
+              r.item_category === "component" ? r.component_role || null : null,
             product_id: r.product_id || null,
             quantity: Number(r.quantity) || 0,
             unit_cost: r.unit_cost ? Number(r.unit_cost) : 0,
             low_stock_threshold: Number(r.low_stock_threshold) || 5,
-            sync_to_web: r.sync_to_web,
+            sync_to_web:
+              r.item_category === "component" ? false : r.sync_to_web,
           }))
           .filter((r) => r.sku_code && r.item_name && r.quantity > 0);
 
@@ -440,11 +463,13 @@ export function InventoryManager({
             sku_code: "",
             item_name: "",
             unit: "cái",
+            item_category: "component",
+            component_role: "mainboard",
             product_id: "",
             quantity: 10,
             unit_cost: "",
             low_stock_threshold: 5,
-            sync_to_web: true,
+            sync_to_web: false,
           },
         ]);
         setBatchNote("");
@@ -651,6 +676,7 @@ export function InventoryManager({
           [
             ["overview", `Tồn kho tổng hợp (${uidSummaryBySku.length + accessories.length})`],
             ["inbound", "+ Nhập kho mới"],
+            ["assembly", "Lắp ráp & BOM Camera"],
             ["uids", `Danh sách UID & RMA (${uids.length})`],
             ["ledger", `Phiếu nhập & Sổ kho (${movements.length})`],
           ] as const
@@ -820,6 +846,17 @@ export function InventoryManager({
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                acc.item_category === "component"
+                                  ? "bg-purple-100 text-purple-800"
+                                  : "bg-slate-100 text-slate-700"
+                              }`}
+                            >
+                              {acc.item_category === "component"
+                                ? "Linh kiện BOM"
+                                : "Phụ kiện"}
+                            </span>
                             <span className="font-mono text-xs font-extrabold text-brand-700 bg-brand-50 px-2 py-0.5 rounded">
                               {acc.sku_code}
                             </span>
@@ -988,7 +1025,7 @@ export function InventoryManager({
                     : "text-slate-600"
                 }`}
               >
-                Nhập Phụ kiện / Vật tư (SL)
+                Nhập Linh kiện BOM / Phụ kiện (SL)
               </button>
             </div>
           </div>
@@ -1201,11 +1238,13 @@ export function InventoryManager({
                         sku_code: "",
                         item_name: "",
                         unit: "cái",
+                        item_category: "component",
+                        component_role: "mainboard",
                         product_id: "",
                         quantity: 10,
                         unit_cost: "",
                         low_stock_threshold: 5,
-                        sync_to_web: true,
+                        sync_to_web: false,
                       },
                     ])
                   }
@@ -1281,32 +1320,83 @@ export function InventoryManager({
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                     <select
-                      value={row.product_id}
+                      value={row.item_category}
                       onChange={(e) => {
-                        const pid = e.target.value;
-                        const found = products.find((p) => p.id === pid);
+                        const cat = e.target.value as "component" | "accessory";
                         setAccRows((prev) =>
                           prev.map((r, i) =>
                             i === idx
                               ? {
                                   ...r,
-                                  product_id: pid,
-                                  sku_code: r.sku_code || found?.sku || "",
-                                  item_name: r.item_name || found?.name || "",
+                                  item_category: cat,
+                                  sync_to_web: cat === "accessory",
                                 }
                               : r
                           )
                         );
                       }}
-                      className="sm:col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                      className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold"
                     >
-                      <option value="">-- Không liên kết SP trên web --</option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          [{p.sku}] {p.name}
-                        </option>
-                      ))}
+                      <option value="component">Linh kiện lắp ráp (BOM)</option>
+                      <option value="accessory">Phụ kiện bán kèm</option>
                     </select>
+                    {row.item_category === "component" ? (
+                      <select
+                        value={row.component_role}
+                        onChange={(e) =>
+                          setAccRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    component_role: e.target.value as
+                                      | ComponentRole
+                                      | "",
+                                  }
+                                : r
+                            )
+                          )
+                        }
+                        className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                      >
+                        <option value="mainboard">Vai trò: Mainboard</option>
+                        <option value="lens">Vai trò: Ống kính</option>
+                        <option value="shell">Vai trò: Vỏ camera</option>
+                        <option value="poe">Vai trò: Module PoE</option>
+                        <option value="cable">Vai trò: Cáp / Đuôi mạng</option>
+                        <option value="power">Vai trò: Nguồn</option>
+                        <option value="box">Vai trò: Hộp / Tem</option>
+                        <option value="other">Vai trò: Khác</option>
+                      </select>
+                    ) : (
+                      <select
+                        value={row.product_id}
+                        onChange={(e) => {
+                          const pid = e.target.value;
+                          const found = products.find((p) => p.id === pid);
+                          setAccRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    product_id: pid,
+                                    sku_code: r.sku_code || found?.sku || "",
+                                    item_name: r.item_name || found?.name || "",
+                                  }
+                                : r
+                            )
+                          );
+                        }}
+                        className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                      >
+                        <option value="">-- Không liên kết Web --</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            [{p.sku}] {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <VnNumberInput
                       value={row.unit_cost}
                       emptyWhenZero
@@ -1320,23 +1410,29 @@ export function InventoryManager({
                       placeholder="Giá vốn / ĐVT (₫)"
                       className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-right"
                     />
-                    <label className="sm:col-span-3 inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={row.sync_to_web}
-                        onChange={(e) =>
-                          setAccRows((prev) =>
-                            prev.map((r, i) =>
-                              i === idx
-                                ? { ...r, sync_to_web: e.target.checked }
-                                : r
+                    {row.item_category === "accessory" ? (
+                      <label className="sm:col-span-2 inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={row.sync_to_web}
+                          onChange={(e) =>
+                            setAccRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx
+                                  ? { ...r, sync_to_web: e.target.checked }
+                                  : r
+                              )
                             )
-                          )
-                        }
-                        className="rounded border-slate-300"
-                      />
-                      Đồng bộ tồn Web
-                    </label>
+                          }
+                          className="rounded border-slate-300"
+                        />
+                        Đồng bộ Web
+                      </label>
+                    ) : (
+                      <span className="sm:col-span-2 text-[10px] text-purple-700 font-semibold">
+                        Kho nội bộ BOM
+                      </span>
+                    )}
                     <button
                       type="button"
                       disabled={accRows.length <= 1}
@@ -1364,6 +1460,21 @@ export function InventoryManager({
             </button>
           </div>
         </form>
+      )}
+
+      {/* === TAB 2B: LẮP RÁP & BOM CAMERA === */}
+      {activeTab === "assembly" && (
+        <CameraBomAssemblyTab
+          catalogItems={catalogItems}
+          stockSkus={accessories}
+          onCatalogUpdated={(next) => setCatalogItems(next)}
+          onAssemblyCompleted={({ batch, uids: newUids }) => {
+            if (batch) setBatches((prev) => [batch, ...prev]);
+            if (Array.isArray(newUids) && newUids.length > 0) {
+              setUids((prev) => [...newUids, ...prev]);
+            }
+          }}
+        />
       )}
 
       {/* === TAB 3: DANH SÁCH UID & KHO LỖI RMA === */}

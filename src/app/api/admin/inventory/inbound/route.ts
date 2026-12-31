@@ -9,12 +9,25 @@ import {
   generateBatchCode,
   syncProductStockToWeb,
 } from "@/lib/inventory-service";
-import type { WarrantyBrand } from "@/types/database";
+import type { ComponentRole, WarrantyBrand } from "@/types/database";
+
+const VALID_COMPONENT_ROLES: ComponentRole[] = [
+  "mainboard",
+  "lens",
+  "shell",
+  "poe",
+  "cable",
+  "power",
+  "box",
+  "other",
+];
 
 interface AccessoryInboundInput {
   sku_code: string;
   item_name: string;
   unit?: string;
+  item_category?: "component" | "accessory";
+  component_role?: ComponentRole | string | null;
   product_id?: string | null;
   quantity: number;
   unit_cost: number;
@@ -59,23 +72,36 @@ export async function POST(request: Request) {
         ? body.accessories
         : [];
       const validAccs = rawAccs
-        .map((a) => ({
-          sku_code: String(a.sku_code || "")
-            .trim()
-            .toUpperCase()
-            .replace(/\s+/g, "-"),
-          item_name: String(a.item_name || "").trim(),
-          unit: String(a.unit || "cái").trim() || "cái",
-          product_id: a.product_id ? String(a.product_id) : null,
-          quantity: Math.max(1, Math.round(Number(a.quantity) || 0)),
-          unit_cost: Math.max(0, Math.round(Number(a.unit_cost) || 0)),
-          low_stock_threshold: Math.max(
-            0,
-            Math.round(Number(a.low_stock_threshold ?? 5))
-          ),
-          sync_to_web: a.sync_to_web !== false,
-          note: String(a.note || "").trim() || null,
-        }))
+        .map((a) => {
+          const itemCategory: "component" | "accessory" =
+            a.item_category === "component" ? "component" : "accessory";
+          const rawRole = String(a.component_role || "").trim().toLowerCase();
+          const componentRole: ComponentRole | null =
+            itemCategory === "component" &&
+            VALID_COMPONENT_ROLES.includes(rawRole as ComponentRole)
+              ? (rawRole as ComponentRole)
+              : null;
+          return {
+            sku_code: String(a.sku_code || "")
+              .trim()
+              .toUpperCase()
+              .replace(/\s+/g, "-"),
+            item_name: String(a.item_name || "").trim(),
+            unit: String(a.unit || "cái").trim() || "cái",
+            item_category: itemCategory,
+            component_role: componentRole,
+            product_id: a.product_id ? String(a.product_id) : null,
+            quantity: Math.max(1, Math.round(Number(a.quantity) || 0)),
+            unit_cost: Math.max(0, Math.round(Number(a.unit_cost) || 0)),
+            low_stock_threshold: Math.max(
+              0,
+              Math.round(Number(a.low_stock_threshold ?? 5))
+            ),
+            sync_to_web:
+              itemCategory === "component" ? false : a.sync_to_web !== false,
+            note: String(a.note || "").trim() || null,
+          };
+        })
         .filter((a) => a.sku_code && a.item_name && a.quantity > 0);
 
       if (validAccs.length === 0) {
@@ -142,6 +168,8 @@ export async function POST(request: Request) {
             .update({
               item_name: acc.item_name || existingSku.item_name,
               unit: acc.unit || existingSku.unit,
+              item_category: acc.item_category,
+              component_role: acc.component_role ?? existingSku.component_role,
               product_id: acc.product_id || existingSku.product_id,
               quantity_on_hand: nextQty,
               avg_cost_price: nextAvg,
@@ -161,6 +189,8 @@ export async function POST(request: Request) {
               sku_code: acc.sku_code,
               item_name: acc.item_name,
               unit: acc.unit,
+              item_category: acc.item_category,
+              component_role: acc.component_role,
               product_id: acc.product_id,
               quantity_on_hand: acc.quantity,
               low_stock_threshold: acc.low_stock_threshold,

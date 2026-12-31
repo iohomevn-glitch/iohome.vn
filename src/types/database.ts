@@ -205,6 +205,23 @@ export interface SkuHardwareBatch {
   note?: string | null;
 }
 
+export type ComponentRole =
+  | "mainboard"
+  | "lens"
+  | "shell"
+  | "poe"
+  | "cable"
+  | "power"
+  | "box"
+  | "other";
+
+export interface SkuBomLine {
+  sku_code: string;
+  item_name: string;
+  qty_per_unit: number;
+  component_role?: ComponentRole | null;
+}
+
 export interface UidSkuCatalogItem {
   serial_sku: string;
   product_name: string;
@@ -217,6 +234,7 @@ export interface UidSkuCatalogItem {
   default_lens?: string | null;
   default_shell_material?: string | null;
   hardware_batches_json?: SkuHardwareBatch[];
+  bom_items_json?: SkuBomLine[];
   created_at: string;
   updated_at: string;
   product?: {
@@ -284,7 +302,9 @@ export type InventoryMovementType =
   | "rma_in"
   | "rma_repaired"
   | "rma_scrap"
-  | "adjust";
+  | "adjust"
+  | "assembly_consume"
+  | "assembly_output";
 
 export interface InventoryUidHistoryEntry {
   at: string;
@@ -300,10 +320,12 @@ export interface InventoryUidHistoryEntry {
 export interface InventoryBatch {
   id: string;
   batch_code: string;
+  batch_type?: "inbound" | "assembly";
   supplier_name: string;
   received_at: string;
   total_items: number;
   total_cost: number;
+  labor_cost_per_unit?: number;
   note: string | null;
   created_by: string | null;
   created_by_name: string | null;
@@ -341,6 +363,8 @@ export interface InventoryStockSku {
   sku_code: string;
   item_name: string;
   unit: string;
+  item_category?: "component" | "accessory";
+  component_role?: ComponentRole | null;
   product_id: string | null;
   quantity_on_hand: number;
   low_stock_threshold: number;
