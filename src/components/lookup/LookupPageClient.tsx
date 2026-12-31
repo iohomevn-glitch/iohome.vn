@@ -64,6 +64,21 @@ interface LookupWarrantyItem {
   history: LookupHistoryTicket[];
 }
 
+interface LookupOrderDevice {
+  id: string;
+  uid: string;
+  product_name: string;
+  brand: string;
+  product_image_url?: string | null;
+  product_description?: string | null;
+  product_slug?: string | null;
+  warranty_months: number;
+  activated_at: string;
+  expires_at: string;
+  status: string;
+  remaining_label: string;
+}
+
 interface LookupOrderItem {
   id: string;
   order_code: string;
@@ -84,7 +99,11 @@ interface LookupOrderItem {
     variant_name: string | null;
     quantity: number;
     unit_price: number | null;
+    product_image_url?: string | null;
+    product_description?: string | null;
+    product_slug?: string | null;
   }[];
+  devices?: LookupOrderDevice[];
 }
 
 interface LookupPoOrderItem {
@@ -92,17 +111,7 @@ interface LookupPoOrderItem {
   customer_name: string;
   phone: string;
   sold_at: string;
-  devices: {
-    id: string;
-    uid: string;
-    product_name: string;
-    brand: string;
-    warranty_months: number;
-    activated_at: string;
-    expires_at: string;
-    status: string;
-    remaining_label: string;
-  }[];
+  devices: LookupOrderDevice[];
 }
 
 const ORDER_STATUS_LABEL: Record<string, { label: string; cls: string }> = {
@@ -1090,13 +1099,18 @@ export function LookupPageClient({
                     label: o.status,
                     cls: "bg-slate-100 text-slate-700",
                   };
+                  const locationText = [o.ward, o.district, o.province]
+                    .map((s) => (s || "").trim())
+                    .filter(Boolean)
+                    .join(", ");
+                  const orderDevices = Array.isArray(o.devices) ? o.devices : [];
                   return (
                     <div
                       key={o.id}
                       className="rounded-2xl border border-slate-200 p-4 bg-white space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-mono font-extrabold text-brand-700">
                             {o.order_code}
                           </span>
@@ -1105,6 +1119,11 @@ export function LookupPageClient({
                           >
                             {st.label}
                           </span>
+                          {orderDevices.length > 0 && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand-50 text-brand-700">
+                              {orderDevices.length} thiết bị bảo hành UID
+                            </span>
+                          )}
                         </div>
                         <span className="text-xs text-slate-500">
                           {formatDateTimeVN(o.created_at)}
@@ -1113,11 +1132,10 @@ export function LookupPageClient({
 
                       <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
                         <span>
-                          Người nhận: <b>{o.customer_name}</b> ({o.phone})
+                          Người nhận: <b>{o.customer_name}</b>
+                          {o.phone ? ` (${o.phone})` : ""}
                         </span>
-                        <span>
-                          Khu vực: {o.ward}, {o.district}, {o.province}
-                        </span>
+                        {locationText && <span>Khu vực: {locationText}</span>}
                         {o.tracking_code && (
                           <span className="text-brand-700 font-bold">
                             Vận đơn ({o.shipping_carrier || "Ship"}):{" "}
@@ -1126,26 +1144,63 @@ export function LookupPageClient({
                         )}
                       </div>
 
-                      <div className="border-t border-slate-100 pt-2 space-y-1">
+                      <div className="border-t border-slate-100 pt-2.5 space-y-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                          Sản phẩm trong đơn ({o.items.length})
+                        </div>
                         {o.items.map((item) => (
                           <div
                             key={item.id}
-                            className="flex justify-between gap-2 text-xs text-slate-700"
+                            className="flex items-start gap-3 p-2.5 rounded-xl bg-slate-50/80 border border-slate-100"
                           >
-                            <span>
-                              {item.product_name}
-                              {item.variant_name
-                                ? ` (${item.variant_name})`
-                                : ""}{" "}
-                              <b>×{item.quantity}</b>
-                            </span>
-                            {canViewPrices &&
-                              item.unit_price !== null &&
-                              item.unit_price > 0 && (
-                                <span className="font-semibold shrink-0">
-                                  {formatVnd(item.unit_price * item.quantity)}
-                                </span>
+                            {item.product_image_url && (
+                              <button
+                                type="button"
+                                onClick={() => setZoomImg(item.product_image_url || null)}
+                                className="w-12 h-12 rounded-lg overflow-hidden border border-slate-200 bg-white shrink-0 hover:opacity-90"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={item.product_image_url}
+                                  alt={item.product_name}
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            )}
+                            <div className="flex-1 min-w-0 space-y-0.5">
+                              <div className="flex items-start justify-between gap-2 text-xs">
+                                <div className="font-bold text-slate-900">
+                                  {item.product_slug ? (
+                                    <Link
+                                      href={`/san-pham/${item.product_slug}`}
+                                      className="hover:text-brand-700 hover:underline"
+                                    >
+                                      {item.product_name}
+                                    </Link>
+                                  ) : (
+                                    item.product_name
+                                  )}
+                                  {item.variant_name
+                                    ? ` (${item.variant_name})`
+                                    : ""}{" "}
+                                  <span className="inline-block px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 font-extrabold text-[11px]">
+                                    ×{item.quantity}
+                                  </span>
+                                </div>
+                                {canViewPrices &&
+                                  item.unit_price !== null &&
+                                  item.unit_price > 0 && (
+                                    <span className="font-bold text-slate-800 shrink-0">
+                                      {formatVnd(item.unit_price * item.quantity)}
+                                    </span>
+                                  )}
+                              </div>
+                              {item.product_description && (
+                                <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
+                                  {item.product_description}
+                                </p>
                               )}
+                            </div>
                           </div>
                         ))}
                         {canViewPrices &&
@@ -1164,6 +1219,53 @@ export function LookupPageClient({
                             </div>
                           )}
                       </div>
+
+                      {orderDevices.length > 0 && (
+                        <div className="border-t border-slate-100 pt-2.5 space-y-1.5">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                            Danh sách thiết bị &amp; Bảo hành UID ({orderDevices.length}) — bấm mã UID để xem chi tiết
+                          </div>
+                          {orderDevices.map((d) => (
+                            <div
+                              key={d.id}
+                              className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 rounded-xl px-3 py-2"
+                            >
+                              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTab("warranty");
+                                    setQuery(d.uid);
+                                    runSearch("warranty", d.uid);
+                                  }}
+                                  className="font-mono font-extrabold text-brand-700 hover:underline shrink-0"
+                                >
+                                  {d.uid}
+                                </button>
+                                <span className="font-semibold text-slate-800 truncate">
+                                  {d.product_name}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                    d.status === "pending"
+                                      ? "bg-amber-100 text-amber-900"
+                                      : d.status === "active"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-slate-200 text-slate-700"
+                                  }`}
+                                >
+                                  {d.remaining_label}
+                                </span>
+                                <span className="text-slate-500">
+                                  HH: {formatDateVN(d.expires_at)}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

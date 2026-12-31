@@ -98,6 +98,13 @@ export function formatNumberInputVN(
   if (!str) return "";
 
   if (!allowDecimal) {
+    // Nếu đầu vào là chuỗi thập phân chuẩn JS/Postgres (vd "650000.00" hoặc "1250.5") -> làm tròn số nguyên, tránh gộp thành 65000000
+    if (/^-?\d+\.\d{1,2}$/.test(str)) {
+      const rounded = Math.round(Number(str));
+      if (Number.isFinite(rounded)) {
+        return formatNumberVN(rounded, 0);
+      }
+    }
     const digits = str.replace(/[^\d]/g, "");
     if (!digits) return "";
     const stripped = digits.replace(/^0+(?=\d)/, "");

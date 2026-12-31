@@ -76,23 +76,34 @@ export async function GET(request: Request) {
         isAdminViewer = false;
       }
 
+      const NON_PRODUCT_LOOKUP_RE =
+        /^(thuế\s*gtgt|thuế\s*vat|\bvat\b|công\s*nợ\s*cũ|chiết\s*khấu|giảm\s*giá)|thuế\s*gtgt|\(\s*vat\b/i;
+
+      const cleanShortDesc = (raw: string | null | undefined): string | null => {
+        if (!raw) return null;
+        const cleaned = raw
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 240);
+        return cleaned || null;
+      };
+
       const [{ data: orders }, { data: batchRows }] = await Promise.all([
         supabase
           .from("orders")
           .select(
-            "id, order_code, customer_name, phone, province, district, ward, payment_method, subtotal, discount_amount, shipping_fee, total_amount, voucher_code, shipping_carrier, tracking_code, status, created_at, items:order_items(id, product_name, variant_name, quantity, unit_price, is_addon)"
+            "id, order_code, customer_name, phone, province, district, ward, payment_method, subtotal, discount_amount, shipping_fee, total_amount, voucher_code, shipping_carrier, tracking_code, status, created_at, items:order_items(id, product_id, product_name, variant_name, quantity, unit_price, is_addon)"
           )
           .ilike("order_code", upperCode)
           .eq("phone", cleanPhone)
           .neq("status", "void")
           .order("created_at", { ascending: false })
           .limit(10),
-        // Đơn sỉ / dự án theo mã PO + đúng SĐT đặt hàng
+        // Đơn sỉ / dự án theo mã PO + đúng SĐT đặt hàng (khi chưa tạo đơn trong bảng orders)
         supabase
           .from("device_warranties")
-          .select(
-            "id, uid, product_name, brand, customer_name, phone, warranty_months, sold_at, activated_at, expires_at, auto_activate_at, status, note, created_at"
-          )
+          .select("*")
           .or(`note.ilike.${rawQuery},note.ilike.${rawQuery} |%`)
           .eq("phone", cleanPhone)
           .neq("status", "void")
@@ -100,16 +111,157 @@ export async function GET(request: Request) {
           .limit(100),
       ]);
 
-      const safeOrders = (orders || []).map((o) => {
+      const matchedOrders = orders || [];
+      const matchedOrderIds = matchedOrders.map((o) => o.id);
+      const matchedOrderCodes = new Set(
+        matchedOrders.map((o) => String(o.order_code || "").toUpperCase())
+      );
+
+      // Khi đơn hàng đã xác thực khớp đúng (Mã đơn/PO + SĐT), tự động kéo kèm các thiết bị UID thuộc đơn/PO đó
+      let orderLinkedDevices: DeviceWarranty[] = [];
+      if (matchedOrderIds.length > 0) {
+        const orParts = [
+          `order_id.in.(${matchedOrderIds.join(",")})`,
+          `note.ilike.${rawQuery}`,
+          `note.ilike.${rawQuery} |%`,
+        ];
+        const { data: linkedDevRows } = await supabase
+          .from("device_warranties")
+          .select("*")
+          .or(orParts.join(","))
+          .neq("status", "void")
+          .order("created_at", { ascending: false })
+          .limit(150);
+
+        orderLinkedDevices = (linkedDevRows || []) as DeviceWarranty[];
+      }
+
+      // Gộp toàn bộ thiết bị cần enrich ảnh / mô tả / slug từ products & uid_sku_catalog
+      const allDevicesForEnrich: DeviceWarranty[] = [
+        ...orderLinkedDevices,
+        ...((batchRows || []) as DeviceWarranty[]),
+      ];
+      const deviceMetaMap = await resolveWarrantyProductsMap(allDevicesForEnrich);
+
+      // Lấy thông tin sản phẩm (ảnh, mô tả, slug) cho từng dòng order_items
+      const itemProductIds = new Set<string>();
+      const itemSkuTokens = new Set<string>();
+      for (const o of matchedOrders) {
         const rawItems = Array.isArray(o.items) ? o.items : [];
+        for (const it of rawItems) {
+          if (it.product_id) itemProductIds.add(it.product_id);
+          const m = String(it.product_name || "").match(/\[([A-Za-z0-9._-]+)\]/);
+          if (m) itemSkuTokens.add(m[1].toUpperCase());
+        }
+      }
+
+      const prodById = new Map<
+        string,
+        { slug: string; sku: string; description: string | null; image_url: string | null }
+      >();
+      const prodBySku = new Map<
+        string,
+        { slug: string; sku: string; description: string | null; image_url: string | null }
+      >();
+
+      const [prodByIdRes, prodBySkuRes] = await Promise.all([
+        itemProductIds.size > 0
+          ? supabase
+              .from("products")
+              .select("id, sku, slug, description, images_json")
+              .in("id", Array.from(itemProductIds))
+          : Promise.resolve({ data: [] }),
+        itemSkuTokens.size > 0
+          ? supabase
+              .from("products")
+              .select("id, sku, slug, description, images_json")
+              .limit(1000)
+          : Promise.resolve({ data: [] }),
+      ]);
+
+      for (const p of [...(prodByIdRes.data || []), ...(prodBySkuRes.data || [])]) {
+        const imgs = Array.isArray(p.images_json) ? (p.images_json as string[]) : [];
+        const info = {
+          slug: p.slug,
+          sku: p.sku,
+          description: cleanShortDesc(p.description),
+          image_url: imgs[0] || null,
+        };
+        prodById.set(p.id, info);
+        if (p.sku) prodBySku.set(String(p.sku).trim().toUpperCase(), info);
+      }
+
+      // Dự phòng ảnh/mô tả từ chính các thiết bị UID thuộc đơn hàng (cho hàng OEM / Danh mục SKU Tem)
+      const deviceMetaByProductName = new Map<
+        string,
+        { image_url: string | null; description: string | null; slug: string | null }
+      >();
+      for (const d of allDevicesForEnrich) {
+        const m = deviceMetaMap.get(d.id);
+        const key = String(d.product_name || "").trim().toLowerCase();
+        if (key && !deviceMetaByProductName.has(key)) {
+          deviceMetaByProductName.set(key, {
+            image_url: m?.product_image_url || d.product_image_url || null,
+            description: m?.product_description || cleanShortDesc(d.product_description),
+            slug: m?.product_slug || null,
+          });
+        }
+      }
+
+      const safeOrders = matchedOrders.map((o) => {
+        const rawItems = Array.isArray(o.items) ? o.items : [];
+        const orderCodeUpper = String(o.order_code || "").toUpperCase();
+
+        // Lọc bỏ các dòng kế toán/thuế (Thuế GTGT, VAT, Công nợ cũ...) khỏi danh sách sản phẩm phía tra cứu khách hàng
+        const visibleItems = rawItems.filter(
+          (it) => !NON_PRODUCT_LOOKUP_RE.test(String(it.product_name || "").trim())
+        );
+
+        // Gắn danh sách thiết bị UID thuộc đúng đơn hàng này
+        const seenDeviceIds = new Set<string>();
+        const attachedDevices = orderLinkedDevices
+          .filter((d) => {
+            if (seenDeviceIds.has(d.id)) return false;
+            const poPart = String(d.note || "")
+              .split(" | ")[0]
+              .trim()
+              .toUpperCase();
+            const matchesOrder =
+              d.order_id === o.id || (Boolean(orderCodeUpper) && poPart === orderCodeUpper);
+            if (matchesOrder) seenDeviceIds.add(d.id);
+            return matchesOrder;
+          })
+          .map((d) => {
+            const rem = calculateWarrantyRemaining(
+              d.expires_at,
+              d.status,
+              d.auto_activate_at
+            );
+            const meta = deviceMetaMap.get(d.id);
+            return {
+              id: d.id,
+              uid: d.uid,
+              product_name: d.product_name,
+              brand: meta?.brand || d.brand || "iohome",
+              product_image_url: meta?.product_image_url || null,
+              product_description: meta?.product_description || null,
+              product_slug: meta?.product_slug || null,
+              warranty_months: d.warranty_months,
+              activated_at: d.activated_at,
+              expires_at: d.expires_at,
+              status: d.status,
+              remaining_label: rem.label,
+            };
+          });
+
         return {
           id: o.id,
           order_code: o.order_code,
           customer_name: maskCustomerName(o.customer_name),
           phone: maskPhoneStrict(o.phone),
-          province: o.province,
-          district: o.district,
-          ward: o.ward,
+          province: o.province || "",
+          district: o.district || "",
+          ward: o.ward || "",
           payment_method: o.payment_method,
           shipping_carrier: o.shipping_carrier,
           tracking_code: o.tracking_code,
@@ -117,17 +269,32 @@ export async function GET(request: Request) {
           created_at: o.created_at,
           // Khóa hoàn toàn giá bán cho mọi đối tượng không phải Admin
           total_amount: isAdminViewer ? Number(o.total_amount || 0) : null,
-          items: rawItems.map((it) => ({
-            id: it.id,
-            product_name: it.product_name,
-            variant_name: it.variant_name,
-            quantity: it.quantity,
-            unit_price: isAdminViewer ? Number(it.unit_price || 0) : null,
-          })),
+          items: visibleItems.map((it) => {
+            const skuMatch = String(it.product_name || "").match(/\[([A-Za-z0-9._-]+)\]/);
+            const webProd =
+              (it.product_id ? prodById.get(it.product_id) : undefined) ||
+              (skuMatch ? prodBySku.get(skuMatch[1].toUpperCase()) : undefined);
+            const fallbackDev = deviceMetaByProductName.get(
+              String(it.product_name || "").trim().toLowerCase()
+            );
+            return {
+              id: it.id,
+              product_name: it.product_name,
+              variant_name: it.variant_name,
+              quantity: it.quantity,
+              unit_price: isAdminViewer ? Number(it.unit_price || 0) : null,
+              product_image_url:
+                webProd?.image_url || fallbackDev?.image_url || null,
+              product_description:
+                webProd?.description || fallbackDev?.description || null,
+              product_slug: webProd?.slug || fallbackDev?.slug || null,
+            };
+          }),
+          devices: attachedDevices,
         };
       });
 
-      // Gom nhóm thiết bị theo đúng mã PO khớp
+      // Gom nhóm thiết bị theo đúng mã PO khớp (CHỈ hiện riêng nếu mã PO chưa nằm trong orders để tránh lặp 2 thẻ)
       const batchMap = new Map<
         string,
         {
@@ -140,6 +307,9 @@ export async function GET(request: Request) {
             uid: string;
             product_name: string;
             brand: string;
+            product_image_url: string | null;
+            product_description: string | null;
+            product_slug: string | null;
             warranty_months: number;
             activated_at: string;
             expires_at: string;
@@ -149,11 +319,12 @@ export async function GET(request: Request) {
         }
       >();
 
-      for (const row of batchRows || []) {
+      for (const row of (batchRows || []) as DeviceWarranty[]) {
         const poPart = String(row.note || "")
           .split(" | ")[0]
           .trim();
         if (!poPart || poPart.toUpperCase() !== upperCode) continue;
+        if (matchedOrderCodes.has(poPart.toUpperCase())) continue;
 
         const key = `${poPart.toUpperCase()}__${row.phone || ""}`;
         let grp = batchMap.get(key);
@@ -172,11 +343,15 @@ export async function GET(request: Request) {
           row.status,
           row.auto_activate_at
         );
+        const meta = deviceMetaMap.get(row.id);
         grp.devices.push({
           id: row.id,
           uid: row.uid,
           product_name: row.product_name,
-          brand: row.brand || "iohome",
+          brand: meta?.brand || row.brand || "iohome",
+          product_image_url: meta?.product_image_url || null,
+          product_description: meta?.product_description || null,
+          product_slug: meta?.product_slug || null,
           warranty_months: row.warranty_months,
           activated_at: row.activated_at,
           expires_at: row.expires_at,
