@@ -261,10 +261,113 @@ export interface DeviceWarranty {
   status: WarrantyStatus;
   replaced_by_uid: string | null;
   replaced_from_uid: string | null;
+  cost_price?: number | null;
   hardware_mainboard?: string | null;
   hardware_lens?: string | null;
   hardware_shell_material?: string | null;
   hardware_note?: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export type InventoryUidStatus =
+  | "in_stock"
+  | "sold"
+  | "rma_defective"
+  | "scrapped";
+
+export type InventoryMovementType =
+  | "inbound"
+  | "outbound_sale"
+  | "outbound_untracked"
+  | "return_restock"
+  | "rma_in"
+  | "rma_repaired"
+  | "rma_scrap"
+  | "adjust";
+
+export interface InventoryUidHistoryEntry {
+  at: string;
+  actor_id: string | null;
+  actor_name: string;
+  actor_email: string | null;
+  action: string;
+  from_status: InventoryUidStatus | null;
+  to_status: InventoryUidStatus;
+  note?: string | null;
+}
+
+export interface InventoryBatch {
+  id: string;
+  batch_code: string;
+  supplier_name: string;
+  received_at: string;
+  total_items: number;
+  total_cost: number;
+  note: string | null;
+  created_by: string | null;
+  created_by_name: string | null;
+  created_by_email: string | null;
+  created_at: string;
+}
+
+export interface InventoryUidItem {
+  id: string;
+  uid: string;
+  decoded_serial: string | null;
+  serial_sku: string | null;
+  product_id: string | null;
+  product_name: string;
+  brand: WarrantyBrand;
+  batch_id: string | null;
+  cost_price: number;
+  hardware_mainboard: string | null;
+  hardware_lens: string | null;
+  hardware_shell_material: string | null;
+  hardware_note: string | null;
+  stock_status: InventoryUidStatus;
+  sold_order_id: string | null;
+  warranty_id: string | null;
+  received_at: string;
+  sold_at: string | null;
+  note: string | null;
+  history_json: InventoryUidHistoryEntry[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InventoryStockSku {
+  id: string;
+  sku_code: string;
+  item_name: string;
+  unit: string;
+  product_id: string | null;
+  quantity_on_hand: number;
+  low_stock_threshold: number;
+  avg_cost_price: number;
+  sync_to_web: boolean;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InventoryMovement {
+  id: string;
+  movement_type: InventoryMovementType;
+  tracking_mode: "uid" | "quantity";
+  uid: string | null;
+  serial_sku: string | null;
+  sku_code: string | null;
+  product_id: string | null;
+  item_name: string;
+  qty_delta: number;
+  unit_cost: number;
+  ref_batch_id: string | null;
+  ref_order_id: string | null;
+  ref_warranty_id: string | null;
+  actor_id: string | null;
+  actor_name: string;
+  actor_email: string | null;
   note: string | null;
   created_at: string;
 }

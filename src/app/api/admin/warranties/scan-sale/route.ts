@@ -10,6 +10,7 @@ import {
   getWarrantyCipherSettings,
   resolveCatalogBySerialSku,
 } from "@/lib/warranty-service";
+import { consumeUidOnSale } from "@/lib/inventory-service";
 
 function parseSoldDateAdmin(input: unknown): Date | null {
   const raw = String(input || "").trim();
@@ -245,20 +246,79 @@ export async function POST(request: Request) {
       );
     }
 
+    // Tự động trừ kho UID & kế thừa Giá vốn / Mainboard / Ống kính từ phiếu nhập kho (nếu có)
+    const invResult = await consumeUidOnSale({
+      supabase,
+      uid: uidCanonical,
+      decodedSerial,
+      serialSku,
+      productId,
+      productName,
+      brand,
+      orderId,
+      warrantyId: data.id,
+      soldAtIso: baseDate.toISOString(),
+      actor: {
+        userId: staff.userId,
+        email: staff.email,
+        fullName: staff.profile.full_name,
+      },
+      note: note || defaultNote,
+    });
+
+    // Kế thừa giá vốn & thông số phần cứng từ lô nhập kho sang bản ghi bảo hành (chỉ Admin thấy)
+    let finalWarranty = data;
+    if (invResult.inheritedCostPrice !== null || invResult.inheritedHardware) {
+      const hwPatch: Record<string, unknown> = {};
+      if (invResult.inheritedCostPrice !== null) {
+        hwPatch.cost_price = invResult.inheritedCostPrice;
+      }
+      if (invResult.inheritedHardware) {
+        if (invResult.inheritedHardware.mainboard) {
+          hwPatch.hardware_mainboard = invResult.inheritedHardware.mainboard;
+        }
+        if (invResult.inheritedHardware.lens) {
+          hwPatch.hardware_lens = invResult.inheritedHardware.lens;
+        }
+        if (invResult.inheritedHardware.shellMaterial) {
+          hwPatch.hardware_shell_material =
+            invResult.inheritedHardware.shellMaterial;
+        }
+        if (invResult.inheritedHardware.note) {
+          hwPatch.hardware_note = invResult.inheritedHardware.note;
+        }
+      }
+      if (Object.keys(hwPatch).length > 0) {
+        const { data: patched } = await supabase
+          .from("device_warranties")
+          .update(hwPatch)
+          .eq("id", data.id)
+          .select("*")
+          .single();
+        if (patched) finalWarranty = patched;
+      }
+    }
+
+    const baseMessage =
+      finalStatus === "pending"
+        ? `Đã quét xuất bán UID ${uidCanonical} (${productName}). Tự kích hoạt ngày ${formatDateVN(
+            finalActivatedAt.toISOString()
+          )} nếu khách chưa xác thực OTP.`
+        : `Đã lưu & kích hoạt bảo hành UID ${uidCanonical} (${productName}: ${formatDateVN(
+            finalActivatedAt.toISOString()
+          )} → ${formatDateVN(finalExpiresAt.toISOString())})!`;
+
     return NextResponse.json({
       ok: true,
-      warranty: data,
+      warranty: finalWarranty,
       decoded_serial: decodedSerial,
       serial_sku: serialSku,
       matched_catalog: Boolean(catalog),
-      message:
-        finalStatus === "pending"
-          ? `Đã quét xuất bán UID ${uidCanonical} (${productName}). Tự kích hoạt ngày ${formatDateVN(
-              finalActivatedAt.toISOString()
-            )} nếu khách chưa xác thực OTP.`
-          : `Đã lưu & kích hoạt bảo hành UID ${uidCanonical} (${productName}: ${formatDateVN(
-              finalActivatedAt.toISOString()
-            )} → ${formatDateVN(finalExpiresAt.toISOString())})!`,
+      inventory_tracked: invResult.trackedInStock,
+      inventory_warning: invResult.warning,
+      message: invResult.warning
+        ? `${baseMessage} ⚠ ${invResult.warning}`
+        : baseMessage,
     });
   } catch (err) {
     return NextResponse.json(

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
+  Boxes,
   FileText,
   FolderTree,
   Image as ImageIcon,
@@ -38,6 +39,7 @@ const ADMIN_NAV: {
   { href: "/admin/tickets", label: "Phiếu kỹ thuật", icon: Wrench },
   { href: "/admin/receipts", label: "Phiếu thu", icon: Receipt },
   { href: "/admin/warranties", label: "Bảo hành UID", icon: ShieldCheck },
+  { href: "/admin/inventory", label: "Kho hàng UID", icon: Boxes },
   { href: "/admin/products", label: "Sản phẩm", icon: Package },
   { href: "/admin/categories", label: "Danh mục", icon: FolderTree },
   { href: "/admin/banners", label: "Banner & Sale", icon: ImageIcon },

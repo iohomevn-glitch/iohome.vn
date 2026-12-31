@@ -292,6 +292,7 @@ CREATE TABLE IF NOT EXISTS public.device_warranties (
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('pending', 'active', 'expired', 'swapped', 'void')),
   replaced_by_uid TEXT,
   replaced_from_uid TEXT,
+  cost_price NUMERIC(12,0) CHECK (cost_price IS NULL OR cost_price >= 0),
   hardware_mainboard TEXT,
   hardware_lens TEXT,
   hardware_shell_material TEXT,

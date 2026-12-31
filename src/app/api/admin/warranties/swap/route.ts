@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/supabase/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { recordSwapInventoryMovement } from "@/lib/inventory-service";
+import type { WarrantyBrand } from "@/types/database";
 
 export async function POST(request: Request) {
   const admin = await requireAdmin();
@@ -109,8 +111,31 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: updateErr.message }, { status: 500 });
     }
 
+    // 3. Tự động thu hồi UID cũ vào Kho lỗi RMA (rma_defective) & xuất UID mới từ kho bán (in_stock -> sold)
+    const swapInv = await recordSwapInventoryMovement({
+      supabase,
+      oldUid,
+      newUid,
+      oldWarrantyId: oldWarranty.id,
+      newWarrantyId: newWarranty.id,
+      orderId: oldWarranty.order_id || null,
+      productId: oldWarranty.product_id || null,
+      productName: oldWarranty.product_name,
+      brand: (oldWarranty.brand as WarrantyBrand) || "iohome",
+      actor: {
+        userId: admin.userId,
+        email: admin.email,
+        fullName: admin.profile.full_name,
+      },
+      note: note || `Đổi mới 1-1 từ ${oldUid} sang ${newUid}`,
+    });
+
     return NextResponse.json({
-      message: `Đã đổi mới 1-1 từ ${oldUid} sang ${newUid} (giữ nguyên hạn bảo hành).`,
+      message:
+        `Đã đổi mới 1-1 từ ${oldUid} (chuyển Kho lỗi RMA) sang ${newUid} (giữ nguyên hạn bảo hành).` +
+        (swapInv.newUnitResult.warning
+          ? ` ⚠ ${swapInv.newUnitResult.warning}`
+          : ""),
       new_warranty: newWarranty,
     });
   } catch (err) {

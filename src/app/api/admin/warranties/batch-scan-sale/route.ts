@@ -6,6 +6,7 @@ import { formatDateVN, normalizePhone } from "@/lib/format";
 import { canonicalizeUid, unmask12 } from "@/lib/uid-cipher";
 import { normalizeBrand } from "@/lib/warranty-cors";
 import { getWarrantyCipherSettings } from "@/lib/warranty-service";
+import { consumeUidOnSale } from "@/lib/inventory-service";
 import type { WarrantyBrand } from "@/types/database";
 
 interface BatchItemInput {
@@ -385,16 +386,78 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: insErr.message }, { status: 400 });
     }
 
+    // Tự động trừ kho UID & kế thừa Giá vốn / Mainboard / Ống kính cho từng UID đã xuất bán
+    const insertedList = inserted || [];
+    let trackedStockCount = 0;
+    let untrackedStockCount = 0;
+    const actor = {
+      userId: staff.userId,
+      email: staff.email,
+      fullName: staff.profile.full_name,
+    };
+
+    for (const w of insertedList) {
+      const invRes = await consumeUidOnSale({
+        supabase,
+        uid: w.uid,
+        decodedSerial: w.decoded_serial || null,
+        serialSku: w.serial_sku || null,
+        productId: w.product_id || null,
+        productName: w.product_name,
+        brand: (w.brand as WarrantyBrand) || "iohome",
+        orderId: w.order_id || null,
+        warrantyId: w.id,
+        soldAtIso: w.sold_at || w.created_at,
+        actor,
+        note: w.note || null,
+      });
+
+      if (invRes.trackedInStock) trackedStockCount += 1;
+      else untrackedStockCount += 1;
+
+      if (invRes.inheritedCostPrice !== null || invRes.inheritedHardware) {
+        const hwPatch: Record<string, unknown> = {};
+        if (invRes.inheritedCostPrice !== null) {
+          hwPatch.cost_price = invRes.inheritedCostPrice;
+        }
+        if (invRes.inheritedHardware?.mainboard) {
+          hwPatch.hardware_mainboard = invRes.inheritedHardware.mainboard;
+        }
+        if (invRes.inheritedHardware?.lens) {
+          hwPatch.hardware_lens = invRes.inheritedHardware.lens;
+        }
+        if (invRes.inheritedHardware?.shellMaterial) {
+          hwPatch.hardware_shell_material = invRes.inheritedHardware.shellMaterial;
+        }
+        if (invRes.inheritedHardware?.note) {
+          hwPatch.hardware_note = invRes.inheritedHardware.note;
+        }
+        if (Object.keys(hwPatch).length > 0) {
+          await supabase
+            .from("device_warranties")
+            .update(hwPatch)
+            .eq("id", w.id);
+        }
+      }
+    }
+
     return NextResponse.json({
       ok: true,
-      insertedCount: inserted?.length || toInsert.length,
+      insertedCount: insertedList.length,
       matchedCatalogCount,
+      trackedStockCount,
+      untrackedStockCount,
       unmatchedSkus: Array.from(unmatchedSkus),
-      warranties: inserted || [],
+      warranties: insertedList,
       errors,
       message:
-        `Đã lưu thành công ${inserted?.length || toInsert.length} mã UID` +
-        ` (${matchedCatalogCount} mã tự khớp Danh mục SKU Tem)` +
+        `Đã lưu thành công ${insertedList.length} mã UID` +
+        ` (${matchedCatalogCount} mã khớp SKU Tem` +
+        (trackedStockCount > 0 ? `, trừ kho ${trackedStockCount} máy` : "") +
+        (untrackedStockCount > 0
+          ? `, ${untrackedStockCount} máy tồn cũ chưa nhập kho`
+          : "") +
+        `)` +
         (errors.length > 0 ? ` • Bỏ qua ${errors.length} mã lỗi/trùng.` : "!"),
     });
   } catch (err) {

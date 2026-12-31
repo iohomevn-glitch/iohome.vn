@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
   AlertTriangle,
+  Boxes,
   DollarSign,
   FolderTree,
   Image as ImageIcon,
@@ -163,6 +164,7 @@ export default async function AdminDashboardPage() {
           { href: "/admin/categories", label: "Danh mục", icon: FolderTree, cls: "bg-indigo-50 text-indigo-700 border-indigo-200" },
           { href: "/admin/banners", label: "Banner & Sale", icon: ImageIcon, cls: "bg-pink-50 text-pink-700 border-pink-200" },
           { href: "/admin/warranties", label: "Bảo hành UID", icon: ShieldCheck, cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+          { href: "/admin/inventory", label: "Kho hàng UID", icon: Boxes, cls: "bg-cyan-50 text-cyan-800 border-cyan-200" },
           { href: "/admin/tickets", label: "Phiếu kỹ thuật", icon: Wrench, cls: "bg-amber-50 text-amber-800 border-amber-200" },
           { href: "/admin/receipts", label: "Phiếu thu", icon: Receipt, cls: "bg-teal-50 text-teal-700 border-teal-200" },
           { href: "/admin/vouchers", label: "Voucher", icon: Ticket, cls: "bg-purple-50 text-purple-700 border-purple-200" },
@@ -337,7 +339,7 @@ export default async function AdminDashboardPage() {
               Sắp hết hàng (tồn ≤ 5)
             </h2>
             <Link
-              href="/admin/products"
+              href="/admin/inventory"
               className="text-xs font-bold text-brand-600 hover:underline"
             >
               Nhập kho
